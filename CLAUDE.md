@@ -34,8 +34,8 @@ Targets: the owner's 2017 C7 (webOS 3.5, Bedroom), 2021 G1 (webOS 6.0, Family Ro
 - `src/webos_mcp/cli.py`: `serve` (default), `pair`, `check`, `apps` (`apps.py`), `discover`, `doctor` (`doctor.py`),
   `capture` (`capture.py`), `simulate`, `call`
 - **Shared with the siblings; the source of truth is mcp-server-shared.** `src/webos_mcp/remote.py`,
-  `logsafe.py`, `tasks.py` (`stop_task`), `scripts/sync_shared.py`, and `tests/test_remote.py`,
-  `test_logsafe.py`, `test_tasks.py` (rendered with this package's name); mcp-server-shared's
+  `logsafe.py`, `tasks.py` (`stop_task`), `feedback.py` (carried unregistered: no tool uses it),
+  `scripts/sync_shared.py`, and `tests/test_remote.py`, `test_logsafe.py`, `test_tasks.py`, `test_feedback.py` (rendered with this package's name); mcp-server-shared's
   `shared.toml` is the full list. Don't edit them here: change them in mcp-server-shared, then run
   `python scripts/sync_shared.py --update` here and commit the files together with `shared.lock`.
   `python scripts/sync_shared.py --check` (CI's `shared-drift` job) fails on any difference from the
