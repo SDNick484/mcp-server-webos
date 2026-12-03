@@ -97,7 +97,11 @@ mcp = MCPServer(
         "(capabilities, limitations) what works on it. With several TVs, name one with `tv`; a call without it "
         "is refused rather than guessed. When a TV's sound goes to a receiver (volume_owner 'external'), volume "
         "belongs to the receiver's own server (onkyo_set_volume), not to this one. A TV that is off doesn't answer: "
-        "power 'off' means off or off the network, and webos_set_power on wakes it. To type, prefer "
+        "power 'off' means off or off the network, and webos_set_power on wakes it. A universal remote hub "
+        "(a Harmony or Sofabaton server, when one is connected) may run a TV. Before changing a TV's power or "
+        "input, check each hub server's device list for that TV. If a hub runs it, use the hub's activity or "
+        "power-off instead of this server: a hub tracks the state of its devices and loses track when one is "
+        "changed behind its back. A TV that no hub runs is controlled here directly. To type, prefer "
         "webos_insert_text over walking an on-screen keyboard with webos_send_key, where get_status lists "
         "text_input; it only reaches system text fields (LG's search), so for YouTube use webos_search_app."
     ),
