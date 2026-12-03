@@ -5,7 +5,13 @@ services:
       dockerfile: deploy/docker/Dockerfile
     image: sdnick484/mcp-server-webos:latest
     container_name: mcp-server-webos
+    # Wake-on-LAN (UDP broadcast) and `discover` (SSDP multicast) need the host's network.
     network_mode: host
     restart: unless-stopped
+    volumes:
+      - webos-data:/data   # config.json and keys.json (the TV client keys)
     environment:
-      - WEBOS_HTTP_PORT=8715
+      - MCP_HTTP_PORT=8715
+
+volumes:
+  webos-data:

@@ -403,6 +403,23 @@ rc-update add mcp-server-webos default && rc-service mcp-server-webos start
 address), so the container must be bridged onto the TVs' network, not NATed. `doctor` shows the
 local address it would leave from.
 
+### In a container (optional)
+
+`deploy/docker/Dockerfile` builds a non-root image (user 10001) with `config.json` and the TV client keys
+(`keys.json`) in the `/data` volume, so pairings survive the container:
+
+```sh
+docker build -f deploy/docker/Dockerfile -t mcp-server-webos .
+docker run --rm -it --network host -v webos-data:/data mcp-server-webos pair --host <tv ip> --name "Family Room"   # once per TV
+docker run -d --name webos --network host -v webos-data:/data mcp-server-webos
+```
+
+`deploy/docker/docker-compose.yml` does the same. The server listens on `127.0.0.1:8715` inside the container;
+to publish a port instead of using `--network host`, add `-e MCP_HTTP_BIND=0.0.0.0` and the Access settings, which
+it refuses to listen on `0.0.0.0` without. The container needs TCP 3000 and 3001 to each TV. Wake-on-LAN
+(a UDP broadcast) and `discover` (SSDP multicast) only work with `--network host`. CI builds the image and checks
+that it runs as non-root and that `serve --http` answers `/healthz` (`deploy/docker/smoke-test.sh`).
+
 ## Logs
 
 stderr only (stdout is the MCP stdio transport). Addresses, MACs, serial numbers, deviceUUIDs and

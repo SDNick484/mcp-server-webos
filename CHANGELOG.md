@@ -9,6 +9,8 @@
 
 ### Added
 
+- CI `audit` job: pip-audit scans the runtime dependencies for known vulnerabilities on every push, PR, and weekly run.
+- `deploy/docker/`: the container now runs as a non-root user with `ENTRYPOINT` plus `CMD ["serve", "--http"]`, keeps `config.json` and `keys.json` in a `/data` volume, and has a healthcheck; new `.dockerignore`, `smoke-test.sh`, and a CI `docker` job that builds it and checks it serves.
 - `GET /webos/mcp/healthz`, the health check under the MCP path (the only one a tunnel routing `/webos/mcp` reaches), and both health routes report the installed `commit` and `repo` from `/opt/mcp-server-webos/COMMIT`, which `deploy/alpine/install.sh` now writes (pinning the default source to `main`'s current commit first). `remote.py` and the new `deploy/alpine/commit.sh` synced from mcp-server-shared a48209b; the install needs `git`.
 - Every tool has an authorization tier: `read` (`webos_list_tvs`, `webos_get_status`, `webos_list_sources`), `power-off` (`webos_set_power` and `webos_set_screen` with `state="off"`) or `everyday` (the rest, and those two with `state="on"`). No tool is `costly`, so none asks for confirmation.
 
