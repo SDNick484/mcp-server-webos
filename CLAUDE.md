@@ -44,6 +44,13 @@ Targets: the owner's 2017 C7 (webOS 3.5, Bedroom), 2021 G1 (webOS 6.0, Family Ro
 - `src/webos_mcp/sim/`: `fake_tv.py` (the TV on the wire, with `Faults`), `profiles.py` (c7, g1,
   c5-webos25, c5-webos26, each behavior with its source), `fixtures/` (captures from real TVs)
 - `deploy/alpine/`: OpenRC service, install script, and the container smoke test CI runs
+- `deploy/app.toml`, `deploy/release/`: continuous deployment through ha-deploy's release mode (its
+  `docs/contract.md` is the format). `build.sh` builds one release unprivileged into `$HADEPLOY_OUT`
+  (a `--copies` venv and `run.sh`); `rehearse.sh` (the CI `release` job) runs a real adopt, deploy, and
+  rollback. The init script uses `/opt/mcp-server-webos/current` when it exists; `keys.json` and
+  `config.json` in `/var/lib/mcp-server-webos` are the manifest's `data_dirs`, so a deploy snapshots
+  them and a rollback restores them. A release is built in one place and run from another, so nothing
+  may start the server through `venv/bin/mcp-server-webos`: use `python -m webos_mcp`.
 - `docs/`: `skill-webos.md` (for the home-theater Skill), `OUT_OF_SCOPE.md`, `PLAN.md`
 - `tests/`: simulator fixtures in `conftest.py` (`tvs`, `register`, `fast`); `test_wire` (the
   library vs the simulator), `test_compat`, `test_client`, `test_tools`, `test_cli`,
