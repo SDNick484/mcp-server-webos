@@ -10,8 +10,14 @@ description="MCP server for LG webOS TVs, over Streamable HTTP"
 
 # supervise-daemon restarts the server if it exits (respawn_* below).
 supervisor="supervise-daemon"
-# run.sh loads /etc/mcp-server-webos/env, then execs `mcp-server-webos serve --http`.
-command="/opt/mcp-server-webos/run.sh"
+# run.sh loads /etc/mcp-server-webos/env, then execs `python -m webos_mcp serve --http`.
+# Under ha-deploy's release mode (deploy/app.toml) the code is the release that
+# /opt/mcp-server-webos/current points at; after a plain install.sh it is in /opt/mcp-server-webos itself.
+if [ -x /opt/mcp-server-webos/current/run.sh ]; then
+	command="/opt/mcp-server-webos/current/run.sh"
+else
+	command="/opt/mcp-server-webos/run.sh"
+fi
 command_user="mcp-webos:mcp-webos"
 directory="/var/lib/mcp-server-webos"
 output_log="/var/log/mcp-server-webos/server.log"
