@@ -156,7 +156,8 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "The TV's TLS certificate on 3001 is self-signed and the same across reboots; a firmware update may change it.",
         "none: aiowebostv connects with verification off because the certificate isn't trusted",
         "low",
-        note="The server only warns when the fingerprint `pair` saved changes; it never blocks on it.",
+        note="The server sends the client key only to a device that shows the fingerprint `pair` saved, so if an "
+        "update changes the certificate the TV has to be paired again (the error says so).",
     ),
     Assumption(
         "W-MULTI-CLIENT",

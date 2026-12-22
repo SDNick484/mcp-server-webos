@@ -101,7 +101,7 @@ async def fetch(tv: TvSettings, timeout: float = 15.0) -> list[dict[str, Any]]:
     key = keystore.get(tv.uuid)
     if key is None:
         raise WebOsTvPairError(f"{tv.name} isn't paired: run `mcp-server-webos pair` first")
-    client = CompatClient(tv.host, key, expected_uuid=tv.uuid)
+    client = CompatClient(tv.host, key, expected_uuid=tv.uuid, expected_cert=tv.cert_sha256)
     try:
         async with asyncio.timeout(timeout):
             await client.connect()

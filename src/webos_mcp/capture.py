@@ -58,7 +58,9 @@ async def exchanges(client: CompatClient, uris: tuple[str, ...] = READ_ONLY_URIS
 
 
 async def capture(tv: TvSettings, profile: str, out_dir: Path, timeout: float = 10.0) -> Path:
-    client = CompatClient(tv.host, keystore.get(tv.uuid), expected_uuid=tv.uuid, connect_timeout=timeout)
+    client = CompatClient(
+        tv.host, keystore.get(tv.uuid), expected_uuid=tv.uuid, expected_cert=tv.cert_sha256, connect_timeout=timeout
+    )
     await client.connect()
     try:
         record = {

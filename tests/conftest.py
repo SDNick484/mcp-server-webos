@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import ssl
+
 import pytest
 
 
@@ -88,6 +91,11 @@ def register(tv, name: str | None = None, **extra) -> str:
     upsert_tv(entry)
     save_config(wol_port=tv.wol_port, wol_broadcast=tv.host)
     return name
+
+
+def fingerprint(tv) -> str:
+    """What `pair` saves as cert_sha256 for a simulated TV reached over TLS."""
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(tv.cert_pem.decode())).hexdigest()
 
 
 def fast(client):

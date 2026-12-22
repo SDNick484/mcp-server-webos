@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from webos_mcp.config import load_settings
 from webos_mcp.errors import Unreachable, WebOsError
 from webos_mcp.probe import any_hello
 
-from .conftest import fast, no_power_state, no_screen_off, register, wait_until
+from .conftest import KEY, fast, fingerprint, no_power_state, no_screen_off, register, wait_until
 
 pytestmark = pytest.mark.anyio
 
@@ -205,11 +206,38 @@ async def test_platform_change_is_saved(home, tvs, running):
     assert c.tv.platform == "11.2.0" and load_settings().tv("Office").platform == "11.2.0"
 
 
-async def test_certificate_change_warns_but_connects(home, tvs, running):
+async def test_the_key_waits_for_the_certificate_seen_at_pairing(home, tvs, running):
     # ASSUMPTION W-TLS-CERT (on the C5: TLS only, where the G1's session uses plain ws on 3000)
     tv = await tvs("c5-webos25")
-    c = await connected(await running(register(tv, cert_sha256="00" * 32)))
-    assert "TLS certificate differs" in c.snapshot()["warnings"][0]
+    name = register(tv, cert_sha256="00" * 32)
+    c = await running(name)
+    await wait_until(lambda: "different TLS certificate" in (c.error or ""))
+    assert "re-pair: `mcp-server-webos pair --host" in c.error and not c.reachable
+    assert tv.events("register") == []  # no key, and so no dialog on the TV either
+    # `pair` saves the new certificate: the running client picks it up
+    register(tv, cert_sha256=fingerprint(tv))
+    keystore.put(tv.profile.uuid, KEY)
+    await connected(c)
+    assert c.snapshot()["warnings"] == []
+
+
+@pytest.mark.parametrize("found", ["c5-webos26", "c7"])  # another certificate; none at all (plain ws)
+async def test_a_repeated_identity_without_the_certificate_is_not_adopted(home, tvs, running, found):
+    # Any device can answer with the TV's deviceUUID, which the keyless hello gives to anyone
+    tv, other = await tvs("c5-webos25"), await tvs(found)
+    other.profile = dataclasses.replace(other.profile, uuid=tv.profile.uuid)
+    pinned = fingerprint(tv)
+
+    async def finder(timeout):
+        return [other.host]
+
+    c = await connected(await running(register(tv, cert_sha256=pinned), finder=finder, prober=any_hello))
+    c.rediscover_after = 0.0
+    await tv.unplug()
+    await wait_until(lambda: not c.reachable)
+    assert await c.rediscover() is None
+    assert c.tv.host == tv.host and other.events("register") == []
+    assert json.loads((home / "config.json").read_text())["tvs"][0]["host"] == tv.host
 
 
 async def test_refresh_is_one_bounded_attempt(home, tvs, running):

@@ -16,8 +16,17 @@ from aiowebostv import WebOsClient, WebOsTvPairError
 from aiowebostv import webos_client as wc
 from aiowebostv.exceptions import WebOsTvCommandError
 
-from webos_mcp.compat import HANDSHAKE_CLOSED, CompatClient, KeyNotAccepted, PairingRefused, WrongDevice
+from webos_mcp.compat import (
+    HANDSHAKE_CLOSED,
+    CompatClient,
+    KeyNotAccepted,
+    PairingRefused,
+    WrongCertificate,
+    WrongDevice,
+)
 from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, Faults
+
+from .conftest import fingerprint
 
 pytestmark = pytest.mark.anyio
 
@@ -142,6 +151,20 @@ async def test_a_key_is_never_sent_to_another_device(tvs):
     with pytest.raises(WrongDevice):
         await CompatClient(tv.host, "k" * 32, expected_uuid="someone-else").connect()
     assert tv.events("register") == []
+
+
+async def test_a_key_is_sent_only_to_the_certificate_seen_at_pairing(tvs):
+    # ASSUMPTION W-TLS-CERT
+    tls, plain = await tvs("c5-webos25"), await tvs("c7")
+    tls.pair_with("k" * 32)
+    for tv, shows in ((tls, "different TLS certificate"), (plain, "no TLS certificate")):
+        client = CompatClient(tv.host, "k" * 32, expected_uuid=tv.profile.uuid, expected_cert="00" * 32)
+        with pytest.raises(WrongCertificate, match=shows):
+            await client.connect()
+        assert tv.events("register") == []
+    client = CompatClient(tls.host, "k" * 32, expected_uuid=tls.profile.uuid, expected_cert=fingerprint(tls))
+    await client.connect()
+    await client.disconnect()
 
 
 # --- the pointer socket --------------------------------------------------------------------

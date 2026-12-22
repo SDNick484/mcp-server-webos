@@ -36,7 +36,7 @@ from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError
 
 from . import keystore, probe, wol
 from .assumptions import ASSUMPTIONS, unverified
-from .compat import CompatClient, KeyNotAccepted, PairingRefused, WrongDevice
+from .compat import CompatClient, KeyNotAccepted, PairingRefused, WrongCertificate, WrongDevice
 from .config import Settings, TvSettings, config_dir
 from .redact import redact
 from .registry import doctor_summary
@@ -133,7 +133,7 @@ async def _tcp(host: str, port: int, timeout: float) -> str | None:
 
 async def _session(tv: TvSettings, timeout: float) -> Check:
     key = keystore.get(tv.uuid)
-    client = CompatClient(tv.host, key, expected_uuid=tv.uuid, connect_timeout=timeout)
+    client = CompatClient(tv.host, key, expected_uuid=tv.uuid, expected_cert=tv.cert_sha256, connect_timeout=timeout)
     try:
         async with asyncio.timeout(4 * timeout):
             await client.connect()
@@ -148,6 +148,14 @@ async def _session(tv: TvSettings, timeout: float) -> Check:
     except PairingRefused as exc:
         await client.disconnect()
         return Check("session", False, f"the TV refused the registration: {exc}", _hint("session", "Re-pair"))
+    except WrongCertificate as exc:
+        await client.disconnect()
+        return Check(
+            "session",
+            False,
+            str(exc),
+            _hint("session", "If the TV had a firmware update or a reset, re-pair; otherwise another device is there"),
+        )
     except WrongDevice as exc:
         await client.disconnect()
         return Check("session", False, str(exc), _hint("hello", "Re-pair with the TV's current address"))

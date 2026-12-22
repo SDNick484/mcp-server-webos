@@ -44,7 +44,7 @@ async def test_pair(home, tvs, capsys):
 
 
 async def test_pair_saves_the_tls_fingerprint(home, tvs):
-    # ASSUMPTION W-TLS-CERT: on a TLS-only TV (the C5) pair remembers the certificate, so a change warns
+    # ASSUMPTION W-TLS-CERT: on a TLS-only TV (the C5) pair remembers the certificate the key may go to
     tv = await tvs("c5-webos25", accept_after=0.2)
     assert await cli._cmd_pair(pair_args(tv.host, name="Office")) == 0
     (saved,) = load_settings().tvs

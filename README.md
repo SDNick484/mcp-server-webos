@@ -282,9 +282,13 @@ Each TV has one long-lived WebSocket (the TV pushes changes over subscriptions) 
 - **Stale key:** if the TV no longer accepts the stored key (a reset, or a firmware update), it
   wants to show its pairing dialog. The server hangs up at once, marks the TV `needs_pairing` and
   stops trying until `pair` writes a new key. That's one dialog, not one every 10 s.
-- **Moved:** the key is only sent after the TV's hello shows the paired deviceUUID. If another
-  device has the address, the server looks for the TV by SSDP and adopts a new address only on a
-  deviceUUID match.
+- **Moved:** the key is only sent after the TV's hello shows the paired deviceUUID and, for a TV
+  that talks TLS (port 3001), the connection shows the certificate `pair` saw. If another device
+  has the address, the server looks for the TV by SSDP and adopts a new address only when both
+  match. A TV on plain port 3000 has no certificate, so there the deviceUUID is the only check.
+- **New certificate:** if a firmware update or a reset changes a TV's certificate, the TV shows as
+  unreachable and the error gives the `pair` command to run. No key is sent until then, and a
+  running server notices the new pairing.
 - **Pointer socket refused:** aiowebostv would fail the whole connection; here only the keys stop
   working (see `compat.py`).
 

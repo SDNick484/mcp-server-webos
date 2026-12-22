@@ -106,7 +106,6 @@ async def _cmd_pair(args: argparse.Namespace) -> int:
         await client.disconnect()
     assert key is not None
     ensure_private_dir()
-    keystore.put(hello.uuid, key)
     existing = next((t for t in settings.tvs if t.uuid == hello.uuid), None)
     aliases = sorted({*(existing.aliases if existing else ()), *args.alias, *([model] if model else [])})
     upsert_tv(
@@ -122,6 +121,7 @@ async def _cmd_pair(args: argparse.Namespace) -> int:
         },
         match_uuid=hello.uuid,
     )
+    keystore.put(hello.uuid, key)  # last: a running server re-reads both files when keys.json changes
     print(f"Paired {name}: {model or 'model unknown'}, webOS {hello.platform or '?'}.")
     if macs:
         print(f"Wake-on-LAN will use {', '.join(macs)}.")

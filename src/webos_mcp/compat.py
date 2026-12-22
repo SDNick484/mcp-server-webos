@@ -20,7 +20,10 @@ public switch:
      - `pair` passes ``pair_timeout`` and waits for someone to accept;
      - before any key is sent, the TV's hello must carry the deviceUUID we
        paired with (``WrongDevice``), so a key never goes to another device
-       that took over the address.
+       that took over the address. Any device can repeat a deviceUUID, so when
+       `pair` saved the TV's TLS certificate the connection must show that same
+       certificate too (``WrongCertificate``). A TV on plain port 3000 has none,
+       and only the deviceUUID is checked.
 2. **The pointer socket.** connect() opens the button socket unconditionally,
    so a TV that refuses it (401) fails the whole connection: status, power
    off, everything (ASSUMPTION W-INPUT-SOCKET). ``_create_input_ws`` turns a
@@ -66,6 +69,17 @@ class KeyNotAccepted(WebOsTvPairError):
 
 class WrongDevice(WebOsTvPairError):
     """Something answers at the address, but it isn't the TV we paired with."""
+
+
+class WrongCertificate(WrongDevice):
+    """It gives our TV's identity, but not the TLS certificate that TV showed at pairing."""
+
+
+def _fingerprint(ws: ClientWebSocketResponse | None) -> str | None:
+    """SHA-256 of the certificate on a connection, or None on plain port 3000."""
+    ssl_object = ws.get_extra_info("ssl_object") if ws is not None else None
+    der = ssl_object.getpeercert(binary_form=True) if ssl_object is not None else None
+    return hashlib.sha256(der).hexdigest() if der else None
 
 
 class _NoInputSocket:
@@ -117,12 +131,14 @@ class CompatClient(WebOsClient):
         client_key: str | None = None,
         *,
         expected_uuid: str | None = None,
+        expected_cert: str | None = None,
         pair_timeout: float | None = None,
         prompt_grace: float = 2.0,
         **kwargs: Any,
     ) -> None:
         super().__init__(host, client_key, **kwargs)
         self.expected_uuid = expected_uuid
+        self.expected_cert = expected_cert
         self.pair_timeout = pair_timeout
         self.prompt_grace = prompt_grace
         self.prompted = False  # the TV showed (or wanted to show) the pairing dialog
@@ -132,6 +148,13 @@ class CompatClient(WebOsClient):
         uuid = self.tv_info.hello.get("deviceUUID")
         if self.expected_uuid and uuid != self.expected_uuid:
             raise WrongDevice(f"the device at {self.host} reports a different identity than the paired TV")
+        if self.expected_cert:  # ASSUMPTION W-TLS-CERT
+            seen = _fingerprint(ws)
+            if seen != self.expected_cert:
+                shows = "a different TLS certificate than" if seen else "no TLS certificate, unlike"
+                raise WrongCertificate(
+                    f"the device at {self.host} shows {shows} the paired TV, so no key was sent to it"
+                )
         await ws.send_json(self.registration_msg())
         async with asyncio.timeout(_wc.RECEIVE_TIMEOUT):
             response = await ws.receive_json()
@@ -177,12 +200,8 @@ class CompatClient(WebOsClient):
         """SHA-256 of the TV's TLS certificate, or None on plain port 3000.
 
         aiowebostv connects with verification off (the certificate is self-signed),
-        but the certificate is still on the connection: compare, don't trust.
-        ASSUMPTION W-TLS-CERT.
+        but the certificate is still on the connection, and the handshake proves the
+        TV holds its key. `pair` saves this; later connections compare it before
+        sending the client key (_check_registration). ASSUMPTION W-TLS-CERT.
         """
-        conn = self.connection
-        ssl_object = conn.get_extra_info("ssl_object") if conn is not None else None
-        if ssl_object is None:
-            return None
-        der = ssl_object.getpeercert(binary_form=True)
-        return hashlib.sha256(der).hexdigest() if der else None
+        return _fingerprint(self.connection)
