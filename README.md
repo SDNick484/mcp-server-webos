@@ -483,7 +483,8 @@ default NAT networking doesn't need it.
 
 `mcp-server-webos capture --tv <name> --profile <p>` records a real TV's answers to read-only
 requests, redacted; committed to `src/webos_mcp/sim/fixtures/`, each capture becomes a contract
-test against its simulator profile.
+test against its simulator profile. It also asks for the picture settings (the whole list, each key
+alone, and `truMotionMode` with and without `current_app`), to learn what each TV shares.
 
 ## What has been confirmed on hardware
 
@@ -533,6 +534,9 @@ says which step confirms each.
 | `W-IME-TEXT` | high | hardware-verified |
 | `W-IME-LENGTH` | medium | hardware-verified |
 | `W-YOUTUBE-SEARCH` | medium | hardware-verified |
+| `W-PICTURE-READ` | low | simulator-only |
+| `W-PICTURE-ALL-OR-NOTHING` | medium | simulator-only |
+| `W-TRUMOTION-APP` | medium | simulator-only |
 
 ## License
 

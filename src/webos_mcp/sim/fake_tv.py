@@ -60,6 +60,7 @@ NOT_REGISTERED = "401 insufficient permissions (not registered)"
 DENIED = "401 insufficient permissions"
 BLACKLISTED = "403 Pairing rejected: blacklisted certificate detected"
 DECLINED = "403 User rejected pairing"  # GUESSED wording
+UNKNOWN_KEY = "500 Application error"  # GUESSED wording, and GUESSED that it is an error reply
 
 
 class SsapError(Exception):
@@ -136,6 +137,9 @@ class FakeTv:
         self.apps = [dict(a) for a in p.apps]
         self.inputs = [dict(i) for i in p.inputs]
         self.media: list[dict[str, Any]] = []
+        # Picture settings by key. Take one out for a TV that doesn't have it.
+        self.picture = dict(p.picture)
+        self.picture_omits: set[str] = set()  # known keys the reply leaves out (GUESSED that any TV does)
         # A focused *system* text field (LG's search box) and its text; None: no field has focus, as in
         # YouTube's or Netflix's own keyboard (ASSUMPTION W-IME-FOCUS)
         self.text_field: str | None = None
@@ -504,6 +508,8 @@ class FakeTv:
                 self.searches.append(str(target))
             await self._foreground(str(app_id))
             return {"id": app_id}
+        if uri == "settings/getSystemSettings":
+            return self._picture(payload)
         # Text input: every call answers true, focused field or not (ASSUMPTION W-IME-TEXT)
         if uri == IME_KEYBOARD:
             if self.text_field is None and not p.ime_lengths:
@@ -561,6 +567,20 @@ class FakeTv:
             await self._notify("com.webos.media/getForegroundAppInfo", {"foregroundAppInfo": self.media})
             return {}
         raise SsapError(NOT_FOUND)
+
+    def _picture(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """ASSUMPTION W-PICTURE-ALL-OR-NOTHING: one unknown key refuses the list.
+        ASSUMPTION W-TRUMOTION-APP: truMotionMode is unknown without current_app."""
+        keys = [str(k) for k in payload.get("keys") or []]
+        known = set(self.picture)
+        if not payload.get("current_app"):
+            known.discard("truMotionMode")
+        if payload.get("category") != "picture" or not keys or not known.issuperset(keys):
+            raise SsapError(UNKNOWN_KEY)
+        return {
+            "category": "picture",
+            "settings": {k: self.picture[k] for k in keys if k not in self.picture_omits},
+        }
 
     async def _foreground(self, app_id: str) -> None:
         self.foreground = app_id

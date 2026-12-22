@@ -19,12 +19,15 @@ from aiowebostv.exceptions import WebOsTvCommandError
 from webos_mcp.compat import (
     HANDSHAKE_CLOSED,
     CompatClient,
+    ConnectionLost,
     KeyNotAccepted,
     PairingRefused,
+    Refused,
     WrongCertificate,
     WrongDevice,
+    ask,
 )
-from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, Faults
+from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, NOT_FOUND, Faults
 
 from .conftest import fingerprint
 
@@ -189,3 +192,55 @@ async def test_other_errors_on_the_pointer_socket_still_fail(tvs):
     tv = await tvs("g1", faults=Faults(deny={POINTER: "500 Application error"}))
     with pytest.raises(WebOsTvCommandError):
         await CompatClient(tv.host, None, pair_timeout=5).connect()
+
+
+# --- ask(): what a failed request means (item 4 in compat.py) --------------------------------
+@pytest.fixture
+async def connected_g1(tvs):
+    tv = await tvs("g1")
+    tv.pair_with("k" * 32)
+    client = CompatClient(tv.host, "k" * 32)
+    await client.connect()
+    yield tv, client
+    await client.disconnect()
+
+
+VOLUME = "audio/getVolume"
+
+
+@pytest.mark.parametrize(("error", "denied"), [(DENIED, True), (NOT_FOUND, True), ("500 Application error", False)])
+async def test_ask_an_error_reply_is_a_refusal(connected_g1, error, denied):
+    tv, client = connected_g1
+    tv.faults.deny = {VOLUME: error}
+    with pytest.raises(Refused) as exc:
+        await ask(client, VOLUME, None, 5.0)
+    assert (exc.value.error, exc.value.denied) == (error, denied)
+
+
+async def test_ask_no_reply_in_time(connected_g1):
+    tv, client = connected_g1
+    tv.faults.slow = 1.0
+    with pytest.raises(TimeoutError):
+        await ask(client, VOLUME, None, 0.2)
+
+
+async def test_ask_a_connection_that_drops_is_not_a_refusal(connected_g1):
+    tv, client = connected_g1
+    tv.faults.slow = 2.0
+    waiting = asyncio.create_task(ask(client, VOLUME, None, 5.0))
+    await asyncio.sleep(0.2)
+    await tv.unplug()
+    with pytest.raises(ConnectionLost):
+        await waiting
+    with pytest.raises(ConnectionLost):  # and once it is gone
+        await ask(client, VOLUME, None, 5.0)
+
+
+async def test_ask_can_still_be_cancelled(connected_g1):
+    tv, client = connected_g1
+    tv.faults.slow = 1.0
+    waiting = asyncio.create_task(ask(client, VOLUME, None, 5.0))
+    await asyncio.sleep(0.2)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
