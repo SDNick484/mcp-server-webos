@@ -54,8 +54,17 @@ from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError, WebOsTv
 from aiowebostv.models import WebOsTvState
 from typing_extensions import TypedDict
 
-from . import config, discovery, keystore, probe, wol
-from .compat import HANDSHAKE_CLOSED, CompatClient, KeyNotAccepted, PairingRefused, WrongCertificate, WrongDevice
+from . import config, discovery, keystore, picture, probe, wol
+from .compat import (
+    HANDSHAKE_CLOSED,
+    CompatClient,
+    KeyNotAccepted,
+    PairingRefused,
+    Refused,
+    WrongCertificate,
+    WrongDevice,
+    ask,
+)
 from .config import Settings, TvSettings, name_key
 from .errors import Unreachable, WebOsError
 from .lookup import unknown_with_suggestions
@@ -205,6 +214,23 @@ class Status(TypedDict):
     warnings: list[str]
 
 
+class Picture(TypedDict):
+    tv: str
+    foreground_app: Foreground | None
+    input: str | None  # the HDMI input's label, when one is in front
+    picture_mode: str | None  # the TV's own name for it
+    signal: picture.Signal | None  # from the mode's name; None when the TV didn't say the mode
+    settings: dict[str, int | str]
+    unavailable: list[str]  # keys this TV refused, or left out of its reply
+
+
+def _picture_value(key: str, raw: Any) -> int | str:
+    if key in picture.NUMERIC_KEYS and not isinstance(raw, bool):
+        with contextlib.suppress(ValueError):
+            return int(str(raw))
+    return clean(raw)
+
+
 @dataclasses.dataclass
 class Result:
     """What an action did: server.py turns it into an ActionResult."""
@@ -258,6 +284,8 @@ class TvClient:
     wake_wait = 45.0  # ASSUMPTION W-WAKE-TIME: the C5 took ~10 s to show a picture, 17-18 s to answer
     confirm_wait = 10.0
     ime_wait = 2.0  # the G1 and C5 pushed the field's new length within ~100 ms
+    # One picture-settings request. aiowebostv waits 20 s; the tuner gave up after 6.
+    request_timeout = 6.0
 
     def __init__(
         self,
@@ -281,6 +309,10 @@ class TvClient:
         self.screen_unsupported = False
         self.ime_unsupported = False  # registerRemoteKeyboard answered 404
         self.ime_reports_length: bool | None = None  # learned on the first focused field (W-IME-LENGTH)
+        self.picture_keys: tuple[str, ...] | None = None  # the ones that work, once a whole list was refused
+        # The (app, signal) they were learned under: a TV may know a key in HDR that it refuses in SDR
+        self._picture_learned_in: tuple[str | None, picture.Signal | None] | None = None
+        self.picture_unshared = False  # every key answered 401 or 404 (W-PICTURE-READ)
         self.moved_from: str | None = None
         self.last_attempt = 0.0
         self.down_since = time.monotonic()
@@ -459,6 +491,7 @@ class TvClient:
             log.info("%s: platform is now %s (was %s)", self.name, platform, self.tv.platform)
             config.update_tv(self.name, platform=platform)
             self.tv = dataclasses.replace(self.tv, platform=platform)
+        self.picture_keys = None  # learned again per connection, so a one-off error reply isn't kept for good
         self._set_reachable(True, None)
         self.as_of = time.time()
 
@@ -583,6 +616,10 @@ class TvClient:
         inp = self.cache.inputs.get(self.cache.app_id or "")
         return clean(inp.get("label") or inp.get("id")) if isinstance(inp, dict) else None
 
+    def _foreground(self) -> Foreground | None:
+        app_id = self.cache.app_id
+        return {"id": clean(app_id, 128), "title": self._app_title(app_id)} if app_id else None
+
     def _now_playing(self) -> NowPlaying | None:
         # ASSUMPTION W-NOW-PLAYING: app and play state only; webOS doesn't say the title
         for m in self.cache.media:
@@ -625,6 +662,8 @@ class TvClient:
             )
             if self.ime_reports_length is False:
                 limits.append("text_input: this TV doesn't report what a field holds, so typing is sent unconfirmed")
+        if self.picture_unshared:
+            limits.append("picture: this TV doesn't share its picture settings, so webos_get_picture can't read them")
         search_limit = self._search_limitation()
         if search_limit is None:
             caps.append("app_search")
@@ -666,7 +705,6 @@ class TvClient:
         warnings: list[str] = []
         if self.moved_from:
             warnings.append(f"found at a new address (was {self.moved_from}); config.json was updated")
-        app_id = self.cache.app_id or None
         return {
             "tv": self.name,
             "model": self.tv.model,
@@ -681,7 +719,7 @@ class TvClient:
             "error": self.error,
             "power": self.power(),
             "power_raw": clean(self.cache.power["state"], 32) if self.cache.power.get("state") else None,
-            "foreground_app": {"id": clean(app_id, 128), "title": self._app_title(app_id)} if app_id else None,
+            "foreground_app": self._foreground(),
             "input": self._input_label(),
             "now_playing": self._now_playing(),
             "volume": self.cache.volume,
@@ -819,6 +857,84 @@ class TvClient:
         if not self.cache.power or await self._wait_for(lambda: self.power() == want, 5.0):
             return Result(f"{self.name}'s screen is {'on' if on else 'off'}", sent)
         return Result(f"Asked {self.name} to turn its screen {'on' if on else 'off'}", sent, warnings=["unconfirmed"])
+
+    # picture settings: read only -------------------------------------------------------
+    async def get_picture(self) -> Picture:
+        """Not through _call: that is for changes (it refuses in a dry run), and this changes nothing."""
+        client = self._require_awake()  # never wakes the TV to read it
+        try:
+            values = await self._read_picture(client)
+        except TimeoutError as exc:
+            raise WebOsError(
+                f"{self.name} didn't answer in time while its picture settings were being read. Try again."
+            ) from exc
+        except OSError as exc:  # compat.ConnectionLost, or the socket under it
+            raise WebOsError(
+                f"The connection to {self.name} was lost while its picture settings were being read. Try again."
+            ) from exc
+        mode = clean(values["pictureMode"]) if "pictureMode" in values else None
+        return {
+            "tv": self.name,
+            "foreground_app": self._foreground(),
+            "input": self._input_label(),
+            "picture_mode": mode or None,
+            "signal": picture.signal(mode),
+            "settings": {k: _picture_value(k, v) for k, v in values.items() if k != "pictureMode"},
+            "unavailable": [k for k in picture.ALL_KEYS if k not in values],
+        }
+
+    async def _read_picture(self, client: CompatClient) -> dict[str, Any]:
+        """The raw values of the keys this TV answers.
+
+        TimeoutError and OSError go straight through, from any request: nothing is remembered until
+        every question has had an answer, so a failure partway can't leave a short key list behind.
+        """
+        refused: list[Refused] = []
+
+        async def read(keys: tuple[str, ...], current_app: bool = False) -> dict[str, Any] | None:
+            payload = picture.request_payload(keys, current_app)
+            try:
+                reply = await ask(client, picture.URI, payload, self.request_timeout)
+            except Refused as exc:
+                refused.append(exc)
+                return None
+            settings = reply.get("settings")
+            if not isinstance(settings, dict):
+                return {}
+            return {k: settings[k] for k in keys if settings.get(k) is not None}
+
+        def context(values: dict[str, Any]) -> tuple[str | None, picture.Signal | None]:
+            return self.cache.app_id, picture.signal(clean(values.get("pictureMode") or ""))
+
+        works: tuple[str, ...] | None = self.picture_keys
+        values = await read(works or picture.LIST_KEYS)
+        if works and values is not None and context(values) != self._picture_learned_in:
+            # Another app, input or kind of signal: a key refused then may work now (hdrDynamicToneMapping
+            # in HDR, say), and the short list would go on hiding it. Start from the whole list again.
+            works, values = None, await read(picture.LIST_KEYS)
+        if values is None:  # ASSUMPTION W-PICTURE-ALL-OR-NOTHING: find out which it is, one at a time
+            refused.clear()  # what counts from here is what each key gets
+            values = {}
+            for key in picture.LIST_KEYS:
+                values |= await read((key,)) or {}
+            works = tuple(values) or None
+        # ASSUMPTION W-TRUMOTION-APP: kept per app, so only found when asked for the current one
+        values |= await read((picture.MOTION_KEY,), current_app=True) or {}
+
+        if not values and refused:
+            if all(r.denied for r in refused):
+                self.picture_keys = None
+                self.picture_unshared = True
+                raise WebOsError(
+                    f"{self.name} doesn't share its picture settings (it answered {clean(refused[0].error)!r}). "
+                    "Its own picture menu is the only place to see them."
+                )
+            raise WebOsError(
+                f"{self.name} refused every picture setting it was asked for ({clean(refused[0].error, 120)!r})."
+            )
+        self.picture_keys, self._picture_learned_in = works, context(values)
+        self.picture_unshared = False
+        return values
 
     # sources: allow-listed apps the TV has installed, and its HDMI inputs ---------------
     def sources(self) -> list[dict[str, Any]]:

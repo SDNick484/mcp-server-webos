@@ -1,4 +1,4 @@
-"""Reading a TV's picture settings: the fixed key list, and what `capture` probes with.
+"""Reading a TV's picture settings: the fixed key list, what `capture` probes with, and the signal type.
 
 The request is `settings/getSystemSettings` for the `picture` category. The
 protocol details come from a source review of webos-picture-tuner (its author
@@ -11,7 +11,7 @@ passthrough docs/OUT_OF_SCOPE.md refuses.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from aiowebostv import endpoints as ep
 
@@ -44,6 +44,21 @@ LIST_KEYS = (
 # Kept per app, so it is asked for on its own, for the current one (ASSUMPTION W-TRUMOTION-APP)
 MOTION_KEY = "truMotionMode"
 ALL_KEYS = (*LIST_KEYS, MOTION_KEY)
+# Returned as integers: the tuner saw backlight as a number and the other numbers as strings
+NUMERIC_KEYS = frozenset(("backlight", "contrast", "brightness", "color", "tint", "sharpness", "colorTemperature"))
+
+Signal = Literal["sdr", "hdr", "dolby_vision"]
+
+
+def signal(mode: str | None) -> Signal | None:
+    """The kind of signal a picture mode belongs to, by its name (ASSUMPTION W-PICTURE-SIGNAL).
+
+    The TV keeps separate modes per signal. HDR10 and HLG share the "hdr" names, so they look alike."""
+    if not mode:
+        return None  # not "sdr": nothing is known
+    if mode.startswith("dolbyHdr"):
+        return "dolby_vision"
+    return "hdr" if mode.startswith(("hdr", "technicolorHdr")) else "sdr"
 
 
 def request_payload(keys: tuple[str, ...], current_app: bool = False) -> dict[str, Any]:

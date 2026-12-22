@@ -18,6 +18,7 @@ connector name (e.g. `webos`).
 | Tool | Use it to | Confirms |
 | --- | --- | --- |
 | `webos_get_status(tv)` | check first, every time | power (on, screen_off, standby, off), app or input in front, volume_owner, capabilities |
+| `webos_get_picture(tv)` | "why does this look wrong?": picture mode, SDR/HDR/Dolby Vision, TruMotion, backlight and the rest | reads only; it can't change a setting, so tell the user what to change on the TV. Not yet tried on these TVs |
 | `webos_set_power(state, tv)` | on (Wake-on-LAN) / off; `tv="all"` for off | on: that the TV answered within 45 s, else a warning |
 | `webos_select_source(source, tv)` | an app ("netflix") or an input ("Onkyo") | that it is in front |
 | `webos_list_sources(tv)` | see what webos_select_source accepts | an app that's installed but missing here isn't allow-listed: tell the user to run `mcp-server-webos apps` |

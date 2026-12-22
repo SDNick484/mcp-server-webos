@@ -449,6 +449,14 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "webos-picture-tuner's source (tuner/tv.py asks for it on its own, with the flag)",
         "medium",
     ),
+    Assumption(
+        "W-PICTURE-SIGNAL",
+        "The picture mode's name gives the signal type: dolbyHdr* is Dolby Vision, hdr* and technicolorHdr* are "
+        "HDR, and any other name is SDR.",
+        "webos-picture-tuner's source (tuner/schema.py)",
+        "medium",
+        note="HDR10 and HLG can't be told apart this way.",
+    ),
 )
 
 BY_ID = by_id(ASSUMPTIONS)

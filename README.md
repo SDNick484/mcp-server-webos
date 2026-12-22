@@ -172,12 +172,13 @@ Both read the TVs and keys that `pair` saved.
 
 ### Tools
 
-Fourteen, on purpose: every tool definition costs context in every client.
+Fifteen, on purpose: every tool definition costs context in every client.
 
 | Tool | Does | Annotations |
 | --- | --- | --- |
 | `webos_list_tvs` | names and aliases `tv` accepts, model, platform | read-only |
 | `webos_get_status` | power, what is in front, input, now playing, volume, sound output, capabilities and limitations; all TVs when `tv` is omitted | read-only |
+| `webos_get_picture` | picture mode, signal type (SDR, HDR, Dolby Vision) and the main picture settings; changes none | read-only |
 | `webos_set_power` | on (Wake-on-LAN, confirmed) or off (standby); `tv="all"` for off | idempotent |
 | `webos_set_screen` | blank the picture while sound plays, or bring it back | idempotent |
 | `webos_list_sources` | allow-listed apps the TV has installed, and its HDMI inputs | read-only |
@@ -192,10 +193,35 @@ Fourteen, on purpose: every tool definition costs context in every client.
 | `webos_search_app` | open YouTube straight on its results for a query | idempotent |
 
 Every tool also has an authorization tier, which decides who may call it over HTTP (see
-[What each caller may do](#what-each-caller-may-do)): `read` for `webos_list_tvs`, `webos_get_status`
-and `webos_list_sources`; `power-off` for `webos_set_power` and `webos_set_screen` with `state="off"`;
+[What each caller may do](#what-each-caller-may-do)): `read` for `webos_list_tvs`, `webos_get_status`,
+`webos_get_picture` and `webos_list_sources`; `power-off` for `webos_set_power` and `webos_set_screen` with `state="off"`;
 `everyday` for the rest, including both of those with `state="on"`. None is `costly`: nothing here is
 a chore to undo, so no tool asks for confirmation.
+
+### Picture settings (read only)
+
+`webos_get_picture` answers "why does this look wrong?": the picture mode, whether the signal is
+SDR, HDR or Dolby Vision, and backlight, contrast, color temperature, TruMotion and the rest of a
+fixed list. **It is verified against the simulator only**: what it asks and how a TV answers come
+from a review of [webos-picture-tuner](https://github.com/Chekushkin/webos-picture-tuner)'s source
+(tried there on one C2 with webOS 7), and a TV may refuse to share any of it.
+
+```json
+{"tv": "Office", "foreground_app": {"id": "com.webos.app.hdmi1", "title": "Onkyo"}, "input": "Onkyo",
+ "picture_mode": "hdrStandard", "signal": "hdr",
+ "settings": {"backlight": 80, "contrast": 85, "gamma": "high2", "truMotionMode": "off"},
+ "unavailable": ["peakBrightness"]}
+```
+
+- `signal` comes from the mode's name (W-PICTURE-SIGNAL), so HDR10 and HLG both read as `hdr`.
+  It is null, not `sdr`, when the TV doesn't say its mode.
+- `unavailable` lists what this TV refused. If it refuses the whole list, the server asks one key at
+  a time and remembers the ones that answer. It asks for the whole list again after a change of app,
+  input or signal type, and after a reconnect, so a setting only HDR has isn't hidden by a read in SDR.
+- A TV that refuses everything with 401 or 404 gets an error saying so, and a `picture` entry in
+  `webos_get_status`'s limitations. A dropped connection or a timeout is never remembered that way.
+- It reads in a dry run too, never wakes a TV, and takes no category or key: there is no way to
+  reach other settings, and nothing that writes.
 
 ### Typing and searching
 
@@ -264,7 +290,7 @@ left out with the reason for each), `webos://apps` (the app allow-list). One pro
 - **Screen off uses standbyMode "active" only.** "passive" can't be undone without unplugging the
   TV; it isn't an argument anywhere.
 
-[docs/OUT_OF_SCOPE.md](https://github.com/SDNick484/mcp-server-webos/blob/main/docs/OUT_OF_SCOPE.md) lists the rest (picture settings, channels, LG's IP
+[docs/OUT_OF_SCOPE.md](https://github.com/SDNick484/mcp-server-webos/blob/main/docs/OUT_OF_SCOPE.md) lists the rest (changing picture settings, channels, LG's IP
 control) and why.
 
 ### Dry run
@@ -537,6 +563,7 @@ says which step confirms each.
 | `W-PICTURE-READ` | low | simulator-only |
 | `W-PICTURE-ALL-OR-NOTHING` | medium | simulator-only |
 | `W-TRUMOTION-APP` | medium | simulator-only |
+| `W-PICTURE-SIGNAL` | medium | simulator-only |
 
 ## License
 

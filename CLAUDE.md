@@ -24,10 +24,10 @@ Targets: the owner's 2017 C7 (webOS 3.5, Bedroom), 2021 G1 (webOS 6.0, Family Ro
   guarded by `tests/test_compat.py`; why is in its docstring
 - `src/webos_mcp/client.py`: `TvClient`, one supervised connection per TV, the pushed-state cache,
   capabilities, rediscovery, and every action (`_call` asserts dry run is off)
-- `src/webos_mcp/server.py`: the fourteen tools (`MCPServer` from `mcp` 2.x), `ActionResult`,
+- `src/webos_mcp/server.py`: the fifteen tools (`MCPServer` from `mcp` 2.x), `ActionResult`,
   resources (`webos://...`), the `watch` prompt
 - `src/webos_mcp/picture.py`: the fixed list of picture settings and what `capture` asks about them
-  (read only; no key or category comes from a caller)
+  (read only; no key or category comes from a caller), and the signal type from the mode's name
 - `src/webos_mcp/probe.py` (keyless hello), `wol.py`, `discovery.py` (SSDP)
 - `src/webos_mcp/assumptions.py`: every protocol detail relied on (W-* ids). Cite ids in code
   (`ASSUMPTION W-...`); `tests/test_assumptions.py` keeps code, README and HARDWARE_VALIDATION.md

@@ -40,6 +40,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | IME calls and focus detection behind `webos_insert_text` / `webos_delete_text` / `webos_submit_text` | verified on hardware (2026-11-09 by a spike script, 2026-11-10 through the tools; all three TVs) | 14 |
 | `webos_search_app` (YouTube search link) | verified on hardware (2026-11-10 through the tool: G1 and C5 show results, C7 refused) | 14 |
 | `capture`'s picture-settings reads | verified against simulator only | 15 |
+| `webos_get_picture` (picture mode, signal type, settings) | verified against simulator only | 15 |
 
 ## Before you start
 
@@ -385,8 +386,24 @@ Then copy the files into `src/webos_mcp/sim/fixtures/` (replacing the older capt
 and run `pytest tests/test_contract.py`: a failure there means the simulator claims something
 the TV doesn't do.
 
+Then, for each TV, play something in SDR, then HDR, then Dolby Vision, and each time compare with the TV's own picture menu:
+
+```sh
+mcp-server-webos call webos_get_picture tv=Office
+```
+
+- `picture_mode` is the mode the menu shows, and `signal` matches what is playing (W-PICTURE-SIGNAL).
+  Write down the TV's mode names; a mode the rule gets wrong is the thing to catch.
+- The values in `settings` match the menu.
+- `unavailable` may differ between SDR, HDR, and Dolby Vision: note any difference. A running server
+  learns the keys again when the app, input, or signal type changes.
+
 | Check | Bedroom C7 | Family Room G1 | Office C5 |
 | --- | --- | --- | --- |
+| SDR: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| HDR: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| Dolby Vision: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| `unavailable` in SDR, HDR, Dolby Vision | | | |
 | Picture settings are shared (W-PICTURE-READ) | | | |
 | Keys refused alone | | | |
 | A list with a refused key is refused (W-PICTURE-ALL-OR-NOTHING) | | | |

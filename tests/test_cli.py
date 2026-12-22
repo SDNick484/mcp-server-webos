@@ -195,6 +195,9 @@ async def test_call(home, tvs, capsys):
     assert await cli._cmd_call("webos_set_volume", ["level=7"]) == 0
     assert json.loads(capsys.readouterr().out)["outcome"] == "done" and tv.volume == 7
     assert await cli._cmd_call("webos_set_power", ["state=on", "tv=garage"]) == 1
+    capsys.readouterr()
+    assert await cli._cmd_call("webos_get_picture", []) == 0  # the command HARDWARE_VALIDATION.md step 15 uses
+    assert json.loads(capsys.readouterr().out)["picture_mode"] == "cinema"
 
 
 def test_no_subcommand_means_serve():
