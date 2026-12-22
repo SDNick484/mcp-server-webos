@@ -299,23 +299,18 @@ the manifest that LGTVCompanion found restores the socket (W-INPUT-SOCKET).
 
 ### 4.3 TLS pinning
 
-- **Enforcing it isn't possible.** aiowebostv passes `ssl=False` on each `ws_connect`, which
-  overrides any connector setting, so pinning can't be enforced without patching `_ws_connect`.
-- **Detecting a change is possible.** `client.connection` (public) exposes
-  `get_extra_info("ssl_object").getpeercert(binary_form=True)`, and the DER bytes are there even
-  when the certificate wasn't verified (checked against aiohttp 3.14).
-- **The limit of detection:** by the time we can see the certificate, the registration, and the
-  key in it, has already crossed that connection. So it detects a swapped device; it doesn't stop
-  a key from being captured.
-- **The threat model:** a LAN-only device, and the C7 has no TLS at all on port 3000.
-
-Plan:
-
-- `pair` records the SHA-256 fingerprint.
-- The client compares it on each connect. A mismatch is a warning in `get_status` and `doctor`;
-  it doesn't block, since firmware updates may legitimately change it (W-TLS-CERT).
-- `doctor` prints it.
-- Revisit if the hardware pass shows the certificate is stable across updates.
+- **It is enforced before the key is sent.** aiowebostv passes `ssl=False` on each `ws_connect`, so
+  the TLS layer itself accepts any certificate. But the certificate is on the connection as soon as
+  the handshake is done, before registration, and the handshake proves the device holds its key.
+  `CompatClient._check_registration` runs at that point: it reads
+  `get_extra_info("ssl_object").getpeercert(binary_form=True)` (the DER bytes are there even when
+  the certificate wasn't verified; checked against aiohttp 3.14) and compares it.
+- `pair` records the SHA-256 fingerprint. A connection that shows another certificate, or none, gets
+  no key, and rediscovery adopts a new address only from a device that shows it.
+- **The cost:** if a firmware update changes the certificate (W-TLS-CERT), the TV has to be paired
+  again. The error in `get_status` and `doctor` gives the command.
+- **The limit:** the C7, and any TV whose session is on plain port 3000, has no certificate. There the
+  check is the deviceUUID, which any device on the LAN can read and repeat.
 
 ### 4.4 One source tool pair
 

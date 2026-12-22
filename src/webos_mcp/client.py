@@ -55,7 +55,7 @@ from aiowebostv.models import WebOsTvState
 from typing_extensions import TypedDict
 
 from . import config, discovery, keystore, probe, wol
-from .compat import HANDSHAKE_CLOSED, CompatClient, KeyNotAccepted, PairingRefused, WrongDevice
+from .compat import HANDSHAKE_CLOSED, CompatClient, KeyNotAccepted, PairingRefused, WrongCertificate, WrongDevice
 from .config import Settings, TvSettings, name_key
 from .errors import Unreachable, WebOsError
 from .lookup import unknown_with_suggestions
@@ -281,7 +281,6 @@ class TvClient:
         self.screen_unsupported = False
         self.ime_unsupported = False  # registerRemoteKeyboard answered 404
         self.ime_reports_length: bool | None = None  # learned on the first focused field (W-IME-LENGTH)
-        self.cert_warning: str | None = None
         self.moved_from: str | None = None
         self.last_attempt = 0.0
         self.down_since = time.monotonic()
@@ -322,6 +321,8 @@ class TvClient:
                     await self._until_disconnected()
                     delays = list(self.drop_retries)
                     continue
+                if not self.needs_pairing and keystore.stamp() != self._stamp:
+                    self._reload_pairing()  # re-paired while unreachable (after a certificate change, say)
                 key = keystore.get(self.tv.uuid)
                 if key is None or self.needs_pairing:
                     if key is None:
@@ -366,13 +367,17 @@ class TvClient:
         """Sleep until `pair` writes keys.json, then try again with what it wrote."""
         while keystore.stamp() == self._stamp:
             await self._sleep(self.watch_interval)
+        self._reload_pairing()
+        self.needs_pairing = False
+        self.error = None
+        log.info("%s: new pairing found; connecting", self.name)
+
+    def _reload_pairing(self) -> None:
+        """Take this TV's entry from config.json as `pair` last wrote it (address, certificate)."""
         self._stamp = keystore.stamp()
         fresh = config.load_settings().tv(self.name)
         if fresh is not None:
             self.tv = fresh
-        self.needs_pairing = False
-        self.error = None
-        log.info("%s: new pairing found; connecting", self.name)
 
     async def _attempt(self, key: str, timeout: float) -> bool:
         """One connect attempt. True if connected."""
@@ -380,7 +385,7 @@ class TvClient:
             if self.client is not None and self.client.is_connected():
                 return True
             self.last_attempt = time.monotonic()
-            client = self._factory(self.tv.host, key, expected_uuid=self.tv.uuid)
+            client = self._factory(self.tv.host, key, expected_uuid=self.tv.uuid, expected_cert=self.tv.cert_sha256)
             self._pending = client
             await client.register_state_update_callback(functools.partial(self._on_state, client))
             try:
@@ -394,6 +399,15 @@ class TvClient:
             except PairingRefused as exc:
                 await self._discard(client)
                 self._pairing_lost(f"the TV refused the registration: {exc}")
+                return False
+            except WrongCertificate as exc:
+                await self._discard(client)
+                self._set_reachable(
+                    False,
+                    f"{exc}. If the TV had a firmware update or a reset, re-pair: `mcp-server-webos pair --host "
+                    f"{self.tv.host} --name '{self.name}'`. Otherwise another device is at this address",
+                )
+                self._last_search = float("-inf")  # search now
                 return False
             except WrongDevice:
                 await self._discard(client)
@@ -440,15 +454,6 @@ class TvClient:
         if client.client_key and client.client_key != key and self.tv.uuid:
             keystore.put(self.tv.uuid, client.client_key)  # accepted on the TV during the grace period
             self._stamp = keystore.stamp()
-        cert = client.cert_sha256()
-        if self.tv.cert_sha256 and cert and cert != self.tv.cert_sha256:
-            # ASSUMPTION W-TLS-CERT: a warning, never a block
-            self.cert_warning = (
-                "the TV's TLS certificate differs from the one seen at pairing (a firmware update can do this; "
-                "re-run pair to accept it)"
-            )
-        else:
-            self.cert_warning = None
         platform = probe.Hello(self.tv.host, 0, client.tv_info.hello).platform
         if platform and platform != self.tv.platform:
             log.info("%s: platform is now %s (was %s)", self.name, platform, self.tv.platform)
@@ -478,7 +483,7 @@ class TvClient:
         await self.rediscover()
 
     async def rediscover(self) -> str | None:
-        """Look for the TV by SSDP; adopt a new address only on a deviceUUID match."""
+        """Look for the TV by SSDP; adopt a new address only on a deviceUUID match, and the saved certificate's."""
         try:
             hosts = await self._finder(3.0)
         except OSError as exc:
@@ -489,6 +494,10 @@ class TvClient:
                 continue
             hello = await self._prober(host)
             if hello is not None and hello.uuid and hello.uuid == self.tv.uuid:
+                if self.tv.cert_sha256 and hello.cert_sha256 != self.tv.cert_sha256:
+                    # ASSUMPTION W-TLS-CERT: a deviceUUID can be repeated by any device
+                    log.warning("%s: a device gives its identity but not its TLS certificate; ignored", self.name)
+                    continue
                 old = self.tv.host
                 config.update_tv(self.name, host=host)
                 self.tv = dataclasses.replace(self.tv, host=host)
@@ -654,7 +663,7 @@ class TvClient:
 
     def snapshot(self) -> Status:
         caps, limits = self.capabilities()
-        warnings = [w for w in (self.cert_warning,) if w]
+        warnings: list[str] = []
         if self.moved_from:
             warnings.append(f"found at a new address (was {self.moved_from}); config.json was updated")
         app_id = self.cache.app_id or None

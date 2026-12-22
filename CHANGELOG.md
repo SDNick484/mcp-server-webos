@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- The client key is sent only to a device that shows the TLS certificate `pair` saw (`cert_sha256` in `config.json`), and a new address is adopted only when the device there shows it too. Before, a changed certificate was a warning after the key had been sent. If a firmware update or a reset changes a TV's certificate, the TV shows as unreachable with the `pair` command to run, and a running server picks the new pairing up. A TV on plain port 3000 has no certificate; for it the check is still the deviceUUID alone.
+
 ### Changed
 
 - The Alpine service starts the server with `python -m webos_mcp` from the venv beside `run.sh`, and the init script uses `/opt/mcp-server-webos/current` when it exists (release mode). A plain `install.sh` install behaves as before.
