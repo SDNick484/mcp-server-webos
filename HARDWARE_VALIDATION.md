@@ -35,7 +35,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | Rediscovery by deviceUUID after an address change | verified against simulator only | 11 |
 | A refused pointer socket costs only the keys (compat.py) | verified against simulator only | 4 |
 | `capture` and the contract tests | verified on hardware (2026-10-16/17, all three TVs captured; contract tests pass) | 1 |
-| Streamable HTTP + Cloudflare Access; OpenRC service on Alpine | verified on hardware (2026-10-14, CT 210, Office TV; mobile app not yet) | 13 |
+| Streamable HTTP + Cloudflare Access; OpenRC service on Alpine | verified on hardware (2026-10-14, Alpine LXC, Office TV; mobile app not yet) | 13 |
 | Log redaction (addresses, MACs, serials, UUIDs; keys always) | verified against simulator only | 4 |
 | IME calls and focus detection behind `webos_insert_text` / `webos_delete_text` / `webos_submit_text` | verified on hardware (2026-11-09 by a spike script, 2026-11-10 through the tools; all three TVs) | 14 |
 | `webos_search_app` (YouTube search link) | verified on hardware (2026-11-10 through the tool: G1 and C5 show results, C7 refused) | 14 |
@@ -291,13 +291,13 @@ rc-update add mcp-server-webos default && rc-service mcp-server-webos start
 ```
 
 Then set up Cloudflare as in the README's "Setting up Cloudflare": the Access application for all
-of `mcp.nickandrade.com` with Managed OAuth, and a route for `^/webos/` on the "Dinner Log, Steam,
-& Wishlist" tunnel. That tunnel's cloudflared runs as a Docker container in CT 210, so the route
-is `http://192.168.1.174:8715` and `MCP_HTTP_BIND=192.168.1.174`; `MCP_PUBLIC_HOSTS` must be set.
+of `mcp.example.com` with Managed OAuth, and a route for `^/webos/` on the tunnel. Its
+cloudflared ran as a Docker container in the same LXC, so the route is `http://192.0.2.10:8715` and
+`MCP_HTTP_BIND=192.0.2.10`; `MCP_PUBLIC_HOSTS` must be set.
 
 | Check | Result |
 | --- | --- |
-| Service starts, `/healthz` answers | 2026-10-14: yes (CT 210, bound to 192.168.1.174) |
+| Service starts, `/healthz` answers | 2026-10-14: yes (Alpine LXC, bound to its LAN address) |
 | Through Access from Claude Code | 2026-10-14: yes, after the two fixes below |
 | Through Access from the Claude app connector | 2026-10-14: yes (`webos_list_tvs`, `webos_list_sources` on Office TV) |
 | Through Access from the mobile app | |
@@ -309,7 +309,7 @@ table has all of them):
 
 1. A route to `http://localhost:8715` gave HTTP 502: cloudflared is a container, so `localhost`
    was the container. Fixed by routing to, and binding on, the LXC's address.
-2. Then HTTP 421, `Invalid Host header: mcp.nickandrade.com`: `MCP_PUBLIC_HOSTS` was missing from
+2. Then HTTP 421, `Invalid Host header: mcp.example.com`: `MCP_PUBLIC_HOSTS` was missing from
    the env file.
 
 ## 14. Text input and app search
