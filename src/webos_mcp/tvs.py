@@ -14,7 +14,7 @@ mcp-server-harmony accepts ``hub="all"``.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol, TypeVar
+from typing import Protocol
 
 from .config import TvSettings
 from .errors import WebOsError
@@ -24,8 +24,6 @@ class HasSettings(Protocol):
     @property
     def tv(self) -> TvSettings: ...
 
-
-T = TypeVar("T", bound=HasSettings)
 
 ALL = "all"
 
@@ -37,7 +35,7 @@ def names(items: Sequence[HasSettings]) -> str:
     return ", ".join(i.tv.describe() for i in items)
 
 
-def pick(items: Sequence[T], ref: str | None) -> T:
+def pick[T: HasSettings](items: Sequence[T], ref: str | None) -> T:
     """The one TV ref means, or a WebOsError saying why there isn't one."""
     if not items:
         raise WebOsError(NO_TVS)
@@ -55,7 +53,7 @@ def pick(items: Sequence[T], ref: str | None) -> T:
     raise WebOsError(f"{ref!r} matches several TVs: {names(matches)}. Use the full name.")
 
 
-def pick_many(items: Sequence[T], ref: str | None) -> list[T]:
+def pick_many[T: HasSettings](items: Sequence[T], ref: str | None) -> list[T]:
     """Like pick, but ref may be "all" (every TV, in config order)."""
     if ref is not None and ref.strip().lower() == ALL:
         if not items:
