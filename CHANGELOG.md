@@ -8,6 +8,7 @@
 
 ### Changed
 
+- CI's `wheel-smoke` job no longer runs on macOS: its hosted runners are so often unavailable that the job sits queued and holds up the PR. It now runs on Linux and Windows only.
 - The Alpine service starts the server with `python -m webos_mcp` from the venv beside `run.sh`, and the init script uses `/opt/mcp-server-webos/current` when it exists (release mode). A plain `install.sh` install behaves as before.
 - The server instructions say that a universal remote hub (Harmony or Sofabaton) may run a TV: before a power or input change the model checks each hub server's device list and uses the hub's activity or power-off when a hub runs the TV. In mcp-server-shared's routing eval, models sent every "turn off the TV" request for a TV under a hub to `webos_set_power` without this, and to the hub with it.
 - **Service tokens are refused unless listed.** A Cloudflare Access service token now gets 403 unless its client ID is in the new `MCP_ALLOWED_SERVICE_TOKENS`, and an admitted one (an automated caller) may use only the tiers in `MCP_AUTOMATION_TIERS` (default `read,power-off`). People and local callers are unaffected.
