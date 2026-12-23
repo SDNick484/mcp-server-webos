@@ -69,7 +69,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]" && pytest
 ```
 
-Python 3.11 or newer. Every dependency ships a musl wheel, so Alpine needs no compiler.
+Python 3.12 or newer. Every dependency ships a musl wheel, so Alpine needs no compiler.
 
 ## Pair each TV
 

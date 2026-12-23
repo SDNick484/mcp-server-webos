@@ -10,14 +10,13 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Nicholas E. Andrade" }]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 keywords = ["mcp", "mcp-server", "lg", "webos", "lg-tv", "oled", "home-automation"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Framework :: AsyncIO",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -65,6 +64,12 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 # pycodestyle, pyflakes, isort, pyupgrade, bugbear, simplify
 select = ["E", "W", "F", "I", "UP", "B", "SIM"]
+
+# src/webos_mcp/tasks.py is synced from mcp-server-shared and must not be edited here. It is shared with
+# servers that still support Python 3.11, where PEP 695 type parameters do not parse, so UP047 stays off
+# for that one file. Remove this entry when mcp-server-shared moves to 3.12.
+[tool.ruff.lint.per-file-ignores]
+"src/webos_mcp/tasks.py" = ["UP047"]
 
 [tool.mypy]
 files = ["src"]
