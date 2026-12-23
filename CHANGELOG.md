@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Security
 
 - The client key is sent only to a device that shows the TLS certificate `pair` saw (`cert_sha256` in `config.json`), and a new address is adopted only when the device there shows it too. Before, a changed certificate was a warning after the key had been sent. If a firmware update or a reset changes a TV's certificate, the TV shows as unreachable with the `pair` command to run, and a running server picks the new pairing up. A TV on plain port 3000 has no certificate; for it the check is still the deviceUUID alone.
@@ -14,6 +16,7 @@
 - The server instructions say that a universal remote hub (Harmony or Sofabaton) may run a TV: before a power or input change the model checks each hub server's device list and uses the hub's activity or power-off when a hub runs the TV. In mcp-server-shared's routing eval, models sent every "turn off the TV" request for a TV under a hub to `webos_set_power` without this, and to the hub with it.
 - **Service tokens are refused unless listed.** A Cloudflare Access service token now gets 403 unless its client ID is in the new `MCP_ALLOWED_SERVICE_TOKENS`, and an admitted one (an automated caller) may use only the tiers in `MCP_AUTOMATION_TIERS` (default `read,power-off`). People and local callers are unaffected.
 - `remote.py` synced from mcp-server-shared f4719e3 (per-tool authorization), with `ratelimit.py`.
+- `tools/list` is smaller: input schemas leave out generated titles and give optional arguments as plain types, and descriptions drop the `<use_case>`/`<important_notes>` wrappers and hard line wraps (`trim_tools`, synced from mcp-server-shared 6f34e07). The arguments each tool accepts are unchanged.
 
 ### Added
 
