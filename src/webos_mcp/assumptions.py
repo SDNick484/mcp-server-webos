@@ -426,6 +426,37 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "'/results?search_query=' opened some other video on the G1. The cut-off at webOS 4 is a guess: 4 and 5 "
         "are untested. The TV answers returnValue true either way.",
     ),
+    # --- picture settings (read only) -------------------------------------------------------
+    Assumption(
+        "W-PICTURE-READ",
+        "settings/getSystemSettings for the picture category is granted to an unsigned-manifest key.",
+        "webos-picture-tuner's source (tuner/tv.py; its author tried one C2 with webOS 7, pairing through "
+        "bscpylgtv, not this server's manifest); aiowebostv requests READ_SETTINGS",
+        "low",
+        note="Asking for a permission is not getting it: getCurrentSWInformation answers 401 on all three TVs "
+        "(W-SWINFO-401).",
+    ),
+    Assumption(
+        "W-PICTURE-ALL-OR-NOTHING",
+        "getSystemSettings refuses a whole list of keys when the TV doesn't know one of them.",
+        "webos-picture-tuner's source (it falls back to one key at a time)",
+        "medium",
+        note="The simulator's error text for it is a guess.",
+    ),
+    Assumption(
+        "W-TRUMOTION-APP",
+        "truMotionMode is only found when the request says current_app: true.",
+        "webos-picture-tuner's source (tuner/tv.py asks for it on its own, with the flag)",
+        "medium",
+    ),
+    Assumption(
+        "W-PICTURE-SIGNAL",
+        "The picture mode's name gives the signal type: dolbyHdr* is Dolby Vision, hdr* and technicolorHdr* are "
+        "HDR, and any other name is SDR.",
+        "webos-picture-tuner's source (tuner/schema.py)",
+        "medium",
+        note="HDR10 and HLG can't be told apart this way.",
+    ),
 )
 
 BY_ID = by_id(ASSUMPTIONS)

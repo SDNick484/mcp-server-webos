@@ -54,6 +54,7 @@ def ok(result) -> dict:
 EXPECTED = {
     "webos_list_tvs",
     "webos_get_status",
+    "webos_get_picture",
     "webos_set_power",
     "webos_set_screen",
     "webos_list_sources",
@@ -96,7 +97,7 @@ async def test_every_tool_has_title_description_and_annotations(two_tvs):
 async def test_annotations_match_behavior(two_tvs):
     c, *_ = two_tvs
     t = await tools(c)
-    expected_read_only = {"webos_list_tvs", "webos_get_status", "webos_list_sources"}
+    expected_read_only = {"webos_list_tvs", "webos_get_status", "webos_get_picture", "webos_list_sources"}
     assert {n for n, x in t.items() if x.annotations.read_only_hint} == expected_read_only
     assert t["webos_send_key"].annotations.idempotent_hint is False  # DOWN twice moves twice
     assert t["webos_media_control"].annotations.idempotent_hint is False
@@ -248,6 +249,44 @@ async def test_no_tvs_configured(home, fast_clients):
         assert status["tvs"] == [] and "pair --host" in status["hint"]
         result = await c.call_tool("webos_set_power", {"state": "off"})
         assert result.is_error and "No TVs are configured" in text(result)
+
+
+# --- picture settings -------------------------------------------------------------------
+async def test_get_picture(two_tvs):
+    c, g1, c7 = two_tvs
+    before = len(g1.requests)
+    p = ok(await c.call_tool("webos_get_picture", {"tv": "g1"}))
+    assert (p["tv"], p["picture_mode"], p["signal"], p["input"]) == ("Family Room", "cinema", "sdr", "Onkyo")
+    assert p["foreground_app"] == {"id": "com.webos.app.hdmi1", "title": "Onkyo"} and p["unavailable"] == []
+    assert p["settings"]["backlight"] == 80 and p["settings"]["colorTemperature"] == -40
+    assert p["settings"]["gamma"] == "high2" and "pictureMode" not in p["settings"]
+    # reads only: no write, however spelled, reaches the TV
+    assert g1.requests[before:] == ["settings/getSystemSettings"] * 2
+    assert "settings/getSystemSettings" not in c7.requests
+
+
+async def test_get_picture_is_a_read_tier_tool_with_no_category_or_key_argument(two_tvs):
+    from webos_mcp import remote
+
+    c, *_ = two_tvs
+    assert set((await tools(c))["webos_get_picture"].input_schema.get("properties", {})) == {"tv"}
+    assert remote.tier_of(server.webos_get_picture).resolve({}) == "read"
+
+
+async def test_get_picture_never_guesses_a_tv(two_tvs):
+    c, g1, c7 = two_tvs
+    result = await c.call_tool("webos_get_picture", {})
+    assert result.is_error and "Which TV?" in text(result)
+    assert "settings/getSystemSettings" not in g1.requests + c7.requests
+
+
+async def test_get_picture_reads_in_a_dry_run(home, tvs, fast_clients, monkeypatch):
+    monkeypatch.setenv("WEBOS_DRY_RUN", "1")
+    c7 = await tvs("c7")
+    register(c7)
+    async with Client(server.mcp) as c:
+        await wait_until(lambda: server.registry().clients[0].reachable)
+        assert ok(await c.call_tool("webos_get_picture", {}))["picture_mode"] == "cinema"
 
 
 # --- resources and prompts --------------------------------------------------------------

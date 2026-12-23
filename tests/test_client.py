@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from webos_mcp import keystore, wol
+from webos_mcp import keystore, picture, wol
 from webos_mcp.client import TvClient, clean
 from webos_mcp.config import load_settings
 from webos_mcp.errors import Unreachable, WebOsError
@@ -519,3 +519,180 @@ async def test_stub_search_platform_gate(platform, ok):
     # ASSUMPTION W-YOUTUBE-SEARCH: webOS 3.x ignores the link; 4 and up is assumed to act on it
     c = stub_client(StubSsap({}), platform=platform)
     assert ("app_search" in c.capabilities()[0]) is ok
+
+
+# --- picture settings -----------------------------------------------------------------
+def asked(tv, since: int = 0) -> list[list[str]]:
+    """The key lists this TV was asked for."""
+    return [e[2]["keys"] for e in tv.events("request") if e[1] == picture.URI][since:]
+
+
+@pytest.mark.parametrize(
+    ("mode", "signal"),
+    [
+        ("cinema", "sdr"),
+        ("filmMaker", "sdr"),
+        ("expert1", "sdr"),
+        ("hdrStandard", "hdr"),
+        ("technicolorHdr", "hdr"),
+        ("dolbyHdrCinema", "dolby_vision"),
+        (None, None),
+    ],
+)
+async def test_the_signal_comes_from_the_mode_name(home, tvs, running, mode, signal):
+    # ASSUMPTION W-PICTURE-SIGNAL
+    tv = await tvs("g1")
+    if mode is None:
+        del tv.picture["pictureMode"]
+    else:
+        tv.picture["pictureMode"] = mode
+    c = await connected(await running(register(tv)))
+    p = await c.get_picture()
+    assert (p["picture_mode"], p["signal"]) == (mode, signal)
+
+
+async def test_picture_values(home, tvs, running):
+    tv = await tvs("g1")
+    tv.picture |= {"contrast": "100", "tint": "-5", "gamma": "high2\x1b\n x", "sharpness": "auto"}
+    c = await connected(await running(register(tv)))
+    s = (await c.get_picture())["settings"]
+    assert (s["backlight"], s["contrast"], s["tint"]) == (80, 100, -5)
+    assert s["gamma"] == "high2 x" and s["sharpness"] == "auto"  # cleaned; not a number after all: as sent
+    assert asked(tv) == [list(picture.LIST_KEYS), ["truMotionMode"]]
+    assert tv.events("request")[-1][2]["current_app"] is True  # ASSUMPTION W-TRUMOTION-APP
+
+
+async def test_a_refused_list_is_asked_one_key_at_a_time_and_remembered(home, tvs, running):
+    # ASSUMPTION W-PICTURE-ALL-OR-NOTHING
+    tv = await tvs("c7")
+    del tv.picture["peakBrightness"], tv.picture["truMotionMode"]
+    c = await connected(await running(register(tv)))
+    p = await c.get_picture()
+    assert p["unavailable"] == ["peakBrightness", "truMotionMode"] and p["settings"]["backlight"] == 80
+    assert asked(tv) == [list(picture.LIST_KEYS), *([k] for k in picture.LIST_KEYS), ["truMotionMode"]]
+
+    n = len(asked(tv))
+    works = [k for k in picture.LIST_KEYS if k != "peakBrightness"]
+    assert await c.get_picture() == p
+    assert asked(tv, n) == [works, ["truMotionMode"]]
+
+    # a remembered key that stops working is learned again, not an error for good
+    del tv.picture["motionEyeCare"]
+    again = await c.get_picture()
+    assert again["unavailable"] == ["peakBrightness", "motionEyeCare", "truMotionMode"]
+    assert c.picture_keys == tuple(k for k in works if k != "motionEyeCare")
+
+
+@pytest.mark.parametrize("change", ["signal", "app"])
+async def test_remembered_keys_are_not_carried_to_another_signal_or_app(home, tvs, running, change):
+    # A server that first read the TV in SDR must not go on hiding a key that only HDR has
+    tv = await tvs("g1")
+    tone_mapping = tv.picture.pop("hdrDynamicToneMapping")
+    c = await connected(await running(register(tv)))
+    assert (await c.get_picture())["unavailable"] == ["hdrDynamicToneMapping"]
+    assert "hdrDynamicToneMapping" not in c.picture_keys
+
+    tv.picture["hdrDynamicToneMapping"] = tone_mapping
+    if change == "signal":
+        tv.picture["pictureMode"] = "hdrStandard"
+    else:
+        await tv._foreground("netflix")
+        await wait_until(lambda: c.cache.app_id == "netflix")
+    p = await c.get_picture()
+    assert p["unavailable"] == [] and p["settings"]["hdrDynamicToneMapping"] == "on"
+    assert c.picture_keys is None  # the whole list works here
+
+
+async def test_remembered_keys_are_forgotten_on_a_new_connection(home, tvs, running):
+    tv = await tvs("g1")
+    tint = tv.picture.pop("tint")
+    c = await connected(await running(register(tv)))
+    assert (await c.get_picture())["unavailable"] == ["tint"]
+    tv.picture["tint"] = tint  # as after a one-off error for this key
+    old = c.client
+    await old.disconnect()
+    await wait_until(lambda: c.client is not None and c.client is not old and c.reachable)
+    assert (await c.get_picture())["unavailable"] == []
+
+
+async def test_a_key_left_out_of_the_reply_is_unavailable(home, tvs, running):
+    tv = await tvs("g1")
+    tv.picture_omits = {"tint"}
+    c = await connected(await running(register(tv)))
+    p = await c.get_picture()
+    assert p["unavailable"] == ["tint"] and "tint" not in p["settings"] and c.picture_keys is None
+
+
+@pytest.mark.parametrize("error", ["401 insufficient permissions", "404 no such service or method"])
+async def test_a_tv_that_shares_no_picture_settings(home, tvs, running, error):
+    # ASSUMPTION W-PICTURE-READ
+    tv = await tvs("g1")
+    tv.faults.deny = {picture.URI: error}
+    c = await connected(await running(register(tv)))
+    assert not any(lim.startswith("picture:") for lim in c.snapshot()["limitations"])
+    with pytest.raises(WebOsError, match="doesn't share its picture settings"):
+        await c.get_picture()
+    assert c.picture_keys is None and any(lim.startswith("picture:") for lim in c.snapshot()["limitations"])
+    tv.faults.deny = {}  # asked again next time, so a TV that starts sharing is picked up
+    assert (await c.get_picture())["picture_mode"] == "cinema"
+    assert not any(lim.startswith("picture:") for lim in c.snapshot()["limitations"])
+
+
+async def test_every_key_refused_some_other_way_is_not_called_unshared(home, tvs, running):
+    tv = await tvs("g1")
+    tv.picture = {}
+    c = await connected(await running(register(tv)))
+    with pytest.raises(WebOsError, match="refused every picture setting"):
+        await c.get_picture()
+    assert not c.picture_unshared and c.picture_keys is None
+
+
+@pytest.mark.parametrize("fault", ["drop", "timeout"])
+async def test_a_failure_partway_through_one_key_at_a_time_is_not_remembered(home, tvs, running, monkeypatch, fault):
+    tv = await tvs("g1")
+    del tv.picture["peakBrightness"]
+    c = await connected(await running(register(tv)))
+    answer = tv._picture
+
+    def fail_at_the_sixth_key(payload):
+        if len(payload["keys"]) == 1 and len(asked(tv)) == 7:
+            if fault == "drop":
+                tv.faults.drop_after = 0  # this reply goes out, then the socket closes
+            else:
+                tv.faults.slow = 1.0  # the next request waits
+        return answer(payload)
+
+    monkeypatch.setattr(tv, "_picture", fail_at_the_sixth_key)
+    c.request_timeout = 0.3
+    old = c.client
+    with pytest.raises(WebOsError, match="Try again"):
+        await c.get_picture()
+    assert c.picture_keys is None and not c.picture_unshared
+
+    tv.faults.drop_after, tv.faults.slow = None, 0.0
+    monkeypatch.setattr(tv, "_picture", answer)  # not undo(): that would drop the config directory too
+    c.request_timeout = 5.0
+    if fault == "drop":
+        await wait_until(lambda: c.client is not None and c.client is not old and c.reachable)
+    p = await c.get_picture()
+    assert p["unavailable"] == ["peakBrightness"] and len(c.picture_keys) == len(picture.LIST_KEYS) - 1
+
+
+async def test_picture_is_not_read_in_standby(home, tvs, running):
+    tv = await tvs("g1")
+    c = await connected(await running(register(tv)))
+    await tv._set_power("Active Standby")
+    await wait_until(lambda: c.power() == "standby")
+    with pytest.raises(WebOsError, match="standby"):
+        await c.get_picture()
+    assert picture.URI not in tv.requests and not tv.events("wol")
+
+
+async def test_picture_is_not_read_from_a_tv_that_is_off(home, tvs, running):
+    tv = await tvs("c7")
+    c = await connected(await running(register(tv)))
+    await tv.unplug()
+    await wait_until(lambda: not c.reachable)
+    with pytest.raises(Unreachable):
+        await c.get_picture()
+    assert not tv.events("wol")

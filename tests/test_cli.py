@@ -8,7 +8,7 @@ import stat
 
 import pytest
 
-from webos_mcp import cli, keystore
+from webos_mcp import cli, keystore, picture
 from webos_mcp.config import load_settings
 from webos_mcp.doctor import STEP, render, run_doctor, to_json
 
@@ -171,10 +171,13 @@ async def test_capture_is_redacted(home, tvs, tmp_path):
     path = await capture(load_settings().tv("Family Room"), "g1", tmp_path)
     text = path.read_text()
     record = json.loads(text)
-    assert record["profile"] == "g1" and len(record["exchanges"]) == 12
+    assert record["profile"] == "g1" and len(record["exchanges"]) == 12 + 25
+    # redaction leaves the picture requests, which the contract test replays, as they were sent
+    assert [e["request"] for e in record["exchanges"] if "request" in e] == picture.capture_payloads()
+    assert {e["type"] for e in record["exchanges"] if e["uri"] == picture.URI} == {"response", "error"}
     for secret in (KEY, tv.profile.uuid, tv.profile.serial, tv.profile.wired_mac, tv.socket_id):
         assert secret not in text
-    assert not [u for u in tv.requests if u.startswith(("audio/set", "system/turn", "system.launcher"))]
+    assert not [u for u in tv.requests if u.startswith(("audio/set", "system/turn", "system.launcher", "settings/set"))]
 
 
 async def test_check(home, tvs, capsys):
@@ -192,6 +195,9 @@ async def test_call(home, tvs, capsys):
     assert await cli._cmd_call("webos_set_volume", ["level=7"]) == 0
     assert json.loads(capsys.readouterr().out)["outcome"] == "done" and tv.volume == 7
     assert await cli._cmd_call("webos_set_power", ["state=on", "tv=garage"]) == 1
+    capsys.readouterr()
+    assert await cli._cmd_call("webos_get_picture", []) == 0  # the command HARDWARE_VALIDATION.md step 15 uses
+    assert json.loads(capsys.readouterr().out)["picture_mode"] == "cinema"
 
 
 def test_no_subcommand_means_serve():

@@ -8,6 +8,10 @@ changes the TV), and writes one JSON file per TV:
     {"profile": "g1", "model": ..., "platform": ..., "hello": {...},
      "exchanges": [{"uri": "audio/getVolume", "type": "response", "payload": {...}}, ...]}
 
+A request that sends a payload records it as "request". "type" is "response",
+"error" (the TV said no), or "no_answer" (nothing within the timeout). A lost
+connection ends the capture: it would otherwise read as the TV refusing.
+
 Addresses, MACs, serial numbers, UUIDs and keys are redacted before the file
 is written, so it can be committed to src/webos_mcp/sim/fixtures/, where
 tests/test_contract.py replays each request against the matching simulator
@@ -21,10 +25,9 @@ from pathlib import Path
 from typing import Any
 
 from aiowebostv import endpoints as ep
-from aiowebostv.exceptions import WebOsTvCommandError
 
-from . import keystore
-from .compat import CompatClient
+from . import keystore, picture
+from .compat import CompatClient, Refused, ask
 from .config import TvSettings
 from .redact import redact
 
@@ -43,17 +46,30 @@ READ_ONLY_URIS = (
     ep.GET_MEDIA_FOREGROUND_APP_INFO,
     ep.INPUT_SOCKET,
 )
+REQUEST_TIMEOUT = 10.0
 
 
-async def exchanges(client: CompatClient, uris: tuple[str, ...] = READ_ONLY_URIS) -> list[dict[str, Any]]:
+# (uri, payload to send or None). The picture reads are probes: see picture.capture_payloads.
+Request = tuple[str, dict[str, Any] | None]
+REQUESTS: tuple[Request, ...] = (
+    *((uri, None) for uri in READ_ONLY_URIS),
+    *((picture.URI, payload) for payload in picture.capture_payloads()),
+)
+
+
+async def exchanges(client: CompatClient, requests: tuple[Request, ...] = REQUESTS) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for uri in uris:
+    for uri, payload in requests:
+        record: dict[str, Any] = {"uri": uri}
+        if payload is not None:
+            record["request"] = payload
         try:
-            payload = await client.request(uri)
-            out.append({"uri": uri, "type": "response", "payload": payload})
-        except WebOsTvCommandError as exc:
-            response = exc.args[0] if exc.args and isinstance(exc.args[0], dict) else {"error": str(exc)}
-            out.append({"uri": uri, "type": "error", "error": response.get("error") or str(exc)})
+            record |= {"type": "response", "payload": await ask(client, uri, payload, REQUEST_TIMEOUT)}
+        except Refused as exc:
+            record |= {"type": "error", "error": exc.error}
+        except TimeoutError:
+            record["type"] = "no_answer"
+        out.append(record)
     return out
 
 

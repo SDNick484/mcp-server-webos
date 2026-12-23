@@ -39,6 +39,8 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | Log redaction (addresses, MACs, serials, UUIDs; keys always) | verified against simulator only | 4 |
 | IME calls and focus detection behind `webos_insert_text` / `webos_delete_text` / `webos_submit_text` | verified on hardware (2026-11-09 by a spike script, 2026-11-10 through the tools; all three TVs) | 14 |
 | `webos_search_app` (YouTube search link) | verified on hardware (2026-11-10 through the tool: G1 and C5 show results, C7 refused) | 14 |
+| `capture`'s picture-settings reads | verified against simulator only | 15 |
+| `webos_get_picture` (picture mode, signal type, settings) | verified against simulator only | 15 |
 
 ## Before you start
 
@@ -358,6 +360,55 @@ mcp-server-webos call webos_search_app app=youtube "query=lofi beats" tv=Office
 | YouTube `tv?q=` link shows results (W-YOUTUBE-SEARCH) | no, YouTube home | yes | yes |
 | YouTube `v=<id>` link plays the video | no, even from a cold launch | yes | |
 | The tools through `call` | 2026-11-10 all, "unconfirmed" warnings as designed; refusals on HDMI1 and for webos_search_app | 2026-11-10 all, no warnings; refusal in YouTube; webos_search_app results | 2026-11-10 insert, delete, submit; replace only into an empty field; refusals on Home and in YouTube; webos_search_app results |
+
+## 15. Picture settings (read only)
+
+Nothing about reading them has been seen on these TVs. Do the C5 on webOS 25 first, before it
+takes webOS 26: there is no rollback.
+
+With the TV on and something playing:
+
+```sh
+mcp-server-webos capture --tv Office --profile c5-webos25 --out captures/
+mcp-server-webos capture --tv "Family Room" --profile g1 --out captures/
+mcp-server-webos capture --tv Bedroom --profile c7 --out captures/
+```
+
+Each file has one `settings/getSystemSettings` entry per question, with what was sent in
+`request` and `type` saying `response`, `error` (the TV said no), or `no_answer`:
+
+- Does any answer at all? A 401 on every one means the TV doesn't share its settings (W-PICTURE-READ).
+- The two long lists, against the single keys: is a list refused when one of its keys is
+  (W-PICTURE-ALL-OR-NOTHING)? If every key answers alone, the captures can't tell.
+- `truMotionMode` alone, with and without `current_app` (W-TRUMOTION-APP).
+
+Then copy the files into `src/webos_mcp/sim/fixtures/` (replacing the older capture of that TV)
+and run `pytest tests/test_contract.py`: a failure there means the simulator claims something
+the TV doesn't do.
+
+Then, for each TV, play something in SDR, then HDR, then Dolby Vision, and each time compare with the TV's own picture menu:
+
+```sh
+mcp-server-webos call webos_get_picture tv=Office
+```
+
+- `picture_mode` is the mode the menu shows, and `signal` matches what is playing (W-PICTURE-SIGNAL).
+  Write down the TV's mode names; a mode the rule gets wrong is the thing to catch.
+- The values in `settings` match the menu.
+- `unavailable` may differ between SDR, HDR, and Dolby Vision: note any difference. A running server
+  learns the keys again when the app, input, or signal type changes.
+
+| Check | Bedroom C7 | Family Room G1 | Office C5 |
+| --- | --- | --- | --- |
+| SDR: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| HDR: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| Dolby Vision: mode, signal and values match the menu (W-PICTURE-SIGNAL) | | | |
+| `unavailable` in SDR, HDR, Dolby Vision | | | |
+| Picture settings are shared (W-PICTURE-READ) | | | |
+| Keys refused alone | | | |
+| A list with a refused key is refused (W-PICTURE-ALL-OR-NOTHING) | | | |
+| truMotionMode needs current_app (W-TRUMOTION-APP) | | | |
+| Contract test passes with the new capture | | | |
 
 ## Recording results
 

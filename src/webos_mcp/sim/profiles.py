@@ -55,6 +55,35 @@ INPUTS: list[dict[str, Any]] = [
 ]
 
 
+# The picture category, for settings/getSystemSettings. The values are GUESSED; that backlight is a
+# number and the other numbers are strings is what webos-picture-tuner saw on a C2 with webOS 7.
+# Every profile has every key: which keys each TV really has is what `capture` is for.
+PICTURE: dict[str, Any] = {
+    "pictureMode": "cinema",
+    "backlight": 80,
+    "contrast": "85",
+    "brightness": "50",
+    "color": "55",
+    "tint": "0",
+    "sharpness": "10",
+    "colorTemperature": "-40",
+    "gamma": "high2",
+    "colorGamut": "auto",
+    "dynamicContrast": "off",
+    "dynamicColor": "off",
+    "peakBrightness": "off",
+    "hdrDynamicToneMapping": "on",
+    "truMotionMode": "off",
+    "realCinema": "on",
+    "noiseReduction": "off",
+    "mpegNoiseReduction": "off",
+    "smoothGradation": "off",
+    "superResolution": "off",
+    "motionEyeCare": "off",
+    "energySaving": "off",
+}
+
+
 @dataclass(frozen=True)
 class Profile:
     key: str
@@ -81,6 +110,7 @@ class Profile:
     search_links: bool  # YouTube acts on a contentTarget search link (ASSUMPTION W-YOUTUBE-SEARCH)
     apps: list[dict[str, Any]] = field(default_factory=lambda: [dict(a) for a in APPS])
     inputs: list[dict[str, Any]] = field(default_factory=lambda: [dict(i) for i in INPUTS])
+    picture: dict[str, Any] = field(default_factory=lambda: dict(PICTURE))
 
 
 TVPOWER = "com.webos.service.tvpower/power/turnOffScreen"
@@ -194,4 +224,5 @@ SOURCES: dict[str, str] = {
     "connection info shape": "GUESSED (ASSUMPTION W-MAC-SOURCE)",
     "launch points, inputs, media": "aiowebostv's parsers; lgtv-mcp's fakes",
     "text input (IME), YouTube search links": "the spike on all three TVs, 2026-11-09",
+    "picture settings": "webos-picture-tuner's source (one C2, webOS 7); values and error texts GUESSED",
 }

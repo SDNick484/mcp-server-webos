@@ -36,6 +36,13 @@ public switch:
    aiohttp.ClientError. ``HANDSHAKE_CLOSED`` names it, so callers treat it as
    an ordinary failed attempt instead of an unexpected exception.
 
+4. **A failed request.** request() raises WebOsTvCommandError (or a subclass)
+   when the TV says no, when nothing comes back in time, and when there is no
+   connection; a connection that drops while it waits raises CancelledError
+   instead, from the reply future the library cancels. ``ask`` turns these into
+   three answers a caller can act on: a refusal may be remembered, silence and
+   a lost connection must not be.
+
 The first two are private methods. pyproject pins aiowebostv <0.11, and
 tests/test_compat.py checks the internals these rely on, so a new release
 that moves them fails CI instead of failing at a user's TV. The proper fix is
@@ -49,11 +56,18 @@ import asyncio
 import hashlib
 from typing import Any
 
+import aiohttp
 from aiohttp import ClientWebSocketResponse
 from aiohttp.client_exceptions import WSMessageTypeError
 from aiowebostv import WebOsClient
 from aiowebostv import webos_client as _wc
-from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError, WebOsTvResponseTypeError
+from aiowebostv.exceptions import (
+    WebOsTvCommandError,
+    WebOsTvCommandTimeoutError,
+    WebOsTvPairError,
+    WebOsTvResponseTypeError,
+    WebOsTvServiceNotFoundError,
+)
 
 # What connect() raises when the TV closes the socket before its hello (ASSUMPTION W-HELLO-1008)
 HANDSHAKE_CLOSED: tuple[type[Exception], ...] = (WSMessageTypeError,)
@@ -205,3 +219,43 @@ class CompatClient(WebOsClient):
         sending the client key (_check_registration). ASSUMPTION W-TLS-CERT.
         """
         return _fingerprint(self.connection)
+
+
+# --- requests whose failure the caller has to tell apart ------------------------------------
+class Refused(Exception):
+    """The TV answered, and the answer was no."""
+
+    def __init__(self, error: str) -> None:
+        super().__init__(error)
+        self.error = error
+        # Permission refused, or no such service: nothing to do with which key was asked for
+        self.denied = error.startswith(("401", "404"))
+
+
+class ConnectionLost(ConnectionError):
+    """The connection went away before the TV answered, which says nothing about the TV's settings."""
+
+
+async def ask(client: CompatClient, uri: str, payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
+    """One request, bounded by timeout. Raises Refused, TimeoutError or ConnectionLost (item 4 above)."""
+    try:
+        async with asyncio.timeout(timeout):
+            return await client.request(uri, payload)
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise  # this task really is being cancelled
+        raise ConnectionLost("the connection closed before the TV answered") from None
+    except WebOsTvCommandTimeoutError as exc:
+        raise TimeoutError(str(exc)) from exc
+    except WebOsTvServiceNotFoundError as exc:
+        raise Refused(str(exc)) from exc  # the library's text: "404 no such service or method"
+    except WebOsTvResponseTypeError as exc:
+        response = exc.args[0] if exc.args and isinstance(exc.args[0], dict) else {}
+        raise Refused(str(response.get("error") or exc)) from exc
+    except WebOsTvCommandError as exc:
+        if client.connection is None:  # "Not connected, can't execute command"
+            raise ConnectionLost(str(exc)) from exc
+        raise Refused(str(exc)) from exc  # e.g. returnValue false
+    except aiohttp.ClientError as exc:
+        raise ConnectionLost(str(exc) or type(exc).__name__) from exc

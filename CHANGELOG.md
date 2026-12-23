@@ -16,6 +16,8 @@
 
 ### Added
 
+- `webos_get_picture(tv)` (tier `read`): the picture mode, the signal type from the mode's name (SDR, HDR or Dolby Vision), and a fixed list of picture settings, with the ones the TV wouldn't give in `unavailable`. It changes nothing, and works in a dry run. A TV that refuses every setting with 401 or 404 gets an error and a `picture` entry in `webos_get_status`'s limitations. Verified against the simulator only.
+- `capture` also records what each TV answers to reads of its picture settings (the whole key list, each key alone, and `truMotionMode` with and without `current_app`), with the payload it sent; the contract test replays the payload and compares the fields inside `settings`. A request the TV doesn't answer is recorded as `no_answer`, and a connection lost partway ends the capture instead of being written down as a refusal. The simulator answers these requests. Nothing about them has been seen on a TV.
 - Continuous deployment with [ha-deploy](https://github.com/SDNick484/ha-deploy)'s release mode: `deploy/app.toml` (the manifest), `deploy/release/build.sh` (an unprivileged build of one release), and a CI `release` job (`deploy/release/rehearse.sh`) that runs a real adopt, deploy, and rollback in an Alpine container. `python -m webos_mcp` now runs the command line.
 - CI `audit` job: pip-audit scans the runtime dependencies for known vulnerabilities on every push, PR, and weekly run.
 - `deploy/docker/`: the container now runs as a non-root user with `ENTRYPOINT` plus `CMD ["serve", "--http"]`, keeps `config.json` and `keys.json` in a `/data` volume, and has a healthcheck; new `.dockerignore`, `smoke-test.sh`, and a CI `docker` job that builds it and checks it serves.

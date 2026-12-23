@@ -13,7 +13,7 @@ How a decorated function becomes a tool the model can call:
   - The *return type* becomes the ``outputSchema`` when it is structured
     (a TypedDict, model or dict), and the value is sent as structured content.
 
-Fourteen tools, on purpose: every tool definition costs context in every client.
+Fifteen tools, on purpose: every tool definition costs context in every client.
 What is left out, and why, is in docs/OUT_OF_SCOPE.md.
 
 Two kinds of free text are allowed, deliberately and nowhere else: what to type
@@ -35,7 +35,17 @@ from pydantic import Field
 from typing_extensions import TypedDict
 
 from . import __version__, keystore, tvs
-from .client import MAX_DELETE, MAX_QUERY, MAX_TEXT, MEDIA_ACTIONS, SEARCH_LINKS, Result, Status, TvClient
+from .client import (
+    MAX_DELETE,
+    MAX_QUERY,
+    MAX_TEXT,
+    MEDIA_ACTIONS,
+    SEARCH_LINKS,
+    Picture,
+    Result,
+    Status,
+    TvClient,
+)
 from .config import ALLOWED_KEYS, DEFAULT_APPS, LEFT_OUT_KEYS, KeyName, Settings, load_settings
 from .remote import request_state_security, tier
 from .tools import ACT, ACT_IDEMPOTENT, READ_ONLY, trim_tools
@@ -224,6 +234,28 @@ async def webos_get_status(tv: TvArg = None) -> StatusReport:
         # A first run: an empty list alone reads as "you have no TVs", so say how to pair one.
         report["hint"] = tvs.NO_TVS
     return report
+
+
+@mcp.tool(title="Read a TV's picture settings", annotations=READ_ONLY)
+@tier("read")
+async def webos_get_picture(tv: TvArg = None) -> Picture:
+    """Read a TV's picture mode, signal type, and main picture settings. It can't change any of them.
+
+    <use_case>
+    Answer "why does this look wrong?": is it in HDR or Dolby Vision, which picture mode, is TruMotion on.
+    </use_case>
+
+    <important_notes>
+    - The TV must be on; it is never woken to be read.
+    - `signal` comes from the picture mode's name: "sdr", "hdr", "dolby_vision", or null when the TV
+      didn't say its mode. It can't tell HDR10 from HLG (both are "hdr").
+    - `unavailable` lists settings this TV wouldn't give. Some TVs may share none.
+    - Values are the TV's own names and numbers, not the menu's labels.
+    </important_notes>
+    """
+    c = registry().pick(tv)
+    async with c.lock:
+        return await c.get_picture()
 
 
 @mcp.tool(title="Turn a TV on or off", annotations=ACT_IDEMPOTENT)
