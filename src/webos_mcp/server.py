@@ -24,6 +24,7 @@ Both are one line of printable characters with a length cap; neither is a URL.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -90,8 +91,8 @@ async def lifespan(_server: MCPServer) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        for c in _registry.clients:
-            await c.stop()
+        # All at once: one TV after another would add up past the service's 15 s stop window.
+        await asyncio.gather(*(c.stop() for c in _registry.clients))
         _registry = None
 
 
