@@ -8,9 +8,10 @@ import json
 
 import pytest
 
-from webos_mcp import keystore, picture, wol
+from webos_mcp import client as client_module
+from webos_mcp import keystore, picture, server, wol
 from webos_mcp.client import TvClient, clean
-from webos_mcp.config import load_settings
+from webos_mcp.config import DEFAULT_APPS, Settings, TvSettings, load_settings
 from webos_mcp.errors import Unreachable, WebOsError
 from webos_mcp.probe import any_hello
 
@@ -416,7 +417,6 @@ class StubSsap:
 
 
 def stub_client(stub: StubSsap, platform: str = "6.5.3", dry_run: bool = False) -> TvClient:
-    from webos_mcp.config import DEFAULT_APPS, Settings, TvSettings
 
     settings = Settings(tvs=(), apps=dict(DEFAULT_APPS), dry_run=dry_run)
     c = fast(TvClient(TvSettings("Den", "192.168.1.9", uuid="u", platform=platform), settings))
@@ -696,3 +696,37 @@ async def test_picture_is_not_read_from_a_tv_that_is_off(home, tvs, running):
     with pytest.raises(Unreachable):
         await c.get_picture()
     assert not tv.events("wol")
+
+
+class HungSsap:
+    """A connection whose disconnect never completes, as with a TV that stopped answering mid-shutdown."""
+
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    async def disconnect(self) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+
+async def test_lifespan_shutdown_stops_tvs_together_and_gives_up_on_a_hung_disconnect(home, monkeypatch):
+    monkeypatch.setattr(client_module, "DISCONNECT_TIMEOUT", 0.5)
+    tvs_ = tuple(TvSettings(n, f"192.0.2.{i}", uuid=n, platform="c5") for i, n in enumerate(("Den", "Office"), 1))
+    settings = Settings(tvs=tvs_, apps=dict(DEFAULT_APPS), dry_run=True)
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+
+    async def idle(self) -> None:
+        self._task = None
+
+    monkeypatch.setattr(TvClient, "start", idle)
+    hung = [HungSsap(), HungSsap()]
+    loop = asyncio.get_running_loop()
+    async with server.lifespan(server.mcp):
+        for c, ssap in zip(server.registry().clients, hung, strict=True):
+            c.client = ssap
+        started = loop.time()
+    assert loop.time() - started < 0.9  # one timeout, not one per TV
+    await wait_until(lambda: all(s.cancelled for s in hung))

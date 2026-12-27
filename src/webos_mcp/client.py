@@ -69,7 +69,7 @@ from .config import Settings, TvSettings, name_key
 from .errors import Unreachable, WebOsError
 from .lookup import unknown_with_suggestions
 from .ratelimit import TokenBucket, refusal
-from .tasks import stop_task
+from .tasks import spawn_task, stop_task
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +103,7 @@ IME_KEYBOARD = "com.webos.service.ime/registerRemoteKeyboard"  # aiowebostv has 
 IME_INSERT = ep.INSERT_TEXT
 IME_DELETE = ep.SEND_DELETE
 IME_ENTER = ep.SEND_ENTER
+DISCONNECT_TIMEOUT = 3.0  # s: aiowebostv awaits the WebSocket close, bounded only by aiohttp's 10 s
 MAX_TEXT = 200  # a search box, a name, a code: not a document
 MAX_DELETE = 100
 MAX_QUERY = 100
@@ -466,8 +467,14 @@ class TvClient:
             return True
 
     async def _discard(self, client: CompatClient) -> None:
-        with contextlib.suppress(Exception):
-            await client.disconnect()
+        """Disconnect, waiting at most DISCONNECT_TIMEOUT: a TV that stops answering must not hold us up."""
+        # asyncio.wait, not wait_for: Python can drop a cancel inside wait_for (see tasks.py).
+        task = spawn_task(client.disconnect(), name=f"webos-{self.name}-disconnect", on_error=lambda _exc: None)
+        try:
+            await asyncio.wait({task}, timeout=DISCONNECT_TIMEOUT)
+        finally:
+            if not task.done():
+                task.cancel()
 
     async def _drop_client(self) -> None:
         client, self.client = self.client, None

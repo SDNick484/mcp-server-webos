@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Shutdown is bounded: TVs are stopped all at once instead of one after another, and a disconnect that does not finish is given up after 3 s. Before, several TVs, or one that stopped answering, could outlast the service's 15 s stop window and end in SIGKILL (#18).
+
 ## [0.2.0] - 2026-12-22
 
 ### Security
