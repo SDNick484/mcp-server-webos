@@ -6,6 +6,10 @@
 
 - Shutdown is bounded: TVs are stopped all at once instead of one after another, and a disconnect that does not finish is given up after 3 s. Before, several TVs, or one that stopped answering, could outlast the service's 15 s stop window and end in SIGKILL (#18).
 
+### Changed
+
+- The minimum `mcp` is now 2.4 (was 2.3), the release the tests run on, so an upgrade of an existing install moves to it. The minimum PyJWT is now 2.15 (was 2.10): older versions can raise a `RecursionError` in the key lookup of the Cloudflare Access check (GHSA-42vr-xj54-vc7v).
+
 ## [0.2.0] - 2026-12-22
 
 ### Security
