@@ -210,7 +210,8 @@ class Status(TypedDict):
     stale: bool
     as_of: str | None
     error: str | None
-    # "off" means not answering: off, or off the network. "standby": answering, screen and sound off.
+    # "off" means not answering: off, or off the network. "standby": answering, and either screen and sound are
+    # off or the TV has announced that it is shutting down.
     power: Power
     power_raw: str | None  # the TV's own power state string, if it reports one
     foreground_app: Foreground | None
@@ -620,7 +621,9 @@ class TvClient:
             return "off"
         raw = self.cache.power.get("state")
         if raw in ("Active", "Screen Saver"):
-            return "on"
+            # ASSUMPTION W-SHUTDOWN-PROCESSING: a TV going down keeps saying "Active" and puts the news in
+            # "processing". aiowebostv reads that into is_on, so its phrase list isn't repeated here.
+            return "on" if self.cache.is_on else "standby"
         if raw == "Screen Off":
             return "screen_off"
         if raw in ("Active Standby", "Suspend", "Power Off"):

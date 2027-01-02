@@ -43,6 +43,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | `capture`'s picture-settings reads | verified against simulator only | 15 |
 | `webos_get_picture` (picture mode, signal type, settings) | verified against simulator only | 15 |
 | aiowebostv 2.0.x: TLS first, existing keys over TLS, unsigned manifest, stale key and reconnects again | verified against simulator only | 16 |
+| A TV that announced its shutdown reads as standby (`processing`) | verified against simulator only | 18 |
 | `webos_get_status`: `volume_syncable` (does the TV's volume reach the sound device) | verified against simulator only | 19 |
 
 ## Before you start
@@ -473,6 +474,31 @@ and the TV should end up reachable without `pair`.
 | Off/on with its remote: a refusal seen? Its exact text (W-REG-BOOTING) | | | |
 | Cold start from the wall: a refusal seen? Its exact text | | | |
 | Reachable again without `pair`, and no dialog | | | |
+
+## 18. A shutdown is read as soon as it is announced
+
+During a shutdown webOS keeps reporting "Active" and says what is happening in `processing`
+(W-SHUTDOWN-PROCESSING). Record what your TVs push. Run the G1 and the C5; the C7 too, because webOS 3.5
+is reported never to leave "Active" and it does answer `getPowerState`.
+
+```sh
+mcp-server-webos serve --http --debug 2>power.log       # terminal 1: watches, and logs every push
+date +%T.%N; mcp-server-webos call webos_set_power state=off tv="Family Room"   # terminal 2
+grep -nE 'processing|"state"|reachable ->' power.log    # afterwards
+```
+
+Times: from the `date` line to the first push with a shutdown phrase (that is how long "on" outlasted the
+command), and to "Active Standby", "Suspend", or "reachable -> unreachable" (how long it would have without
+this change). Then run it once more with the TV's own remote, without the `call`.
+
+| Check | Bedroom C7 | Family Room G1 | Office C5 |
+| --- | --- | --- | --- |
+| processing values seen, in order (W-SHUTDOWN-PROCESSING) | | | |
+| state while they arrived ("Active" or "Screen Saver") | | | |
+| Seconds "on" outlasted the command | | | |
+| Seconds to standby state or the drop | | | |
+| call says "is off", no "unconfirmed" warning | | | |
+| Screen saver starting still reads as on | | | |
 
 ## 19. Does the TV's volume reach the sound device
 

@@ -225,6 +225,7 @@ SOURCES: dict[str, str] = {
     "registration": "aiowebostv 2.0.3 _check_registration; the 403 text from HA core #172703",
     "errors": "aiowebostv _parse_response ('404 no such service or method'); 401 texts from HA core #172703",
     "power states": "lgpowercontrol's virtual TV (observed on an OLED42C35LA); aiowebostv _is_tv_on",
+    "shutdown announcement": "aiowebostv PR #833 (ASSUMPTION W-SHUTDOWN-PROCESSING); the pace is GUESSED",
     "wake time": "lgpowercontrol: ~4 s from Active Standby (shortened in tests)",
     "connection info shape": "GUESSED (ASSUMPTION W-MAC-SOURCE)",
     "launch points, inputs, media": "aiowebostv's parsers; lgtv-mcp's fakes",

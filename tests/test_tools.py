@@ -185,7 +185,7 @@ async def test_power_off_all_and_on(two_tvs):
     c, g1, c7 = two_tvs
     r = ok(await c.call_tool("webos_set_power", {"state": "off", "tv": "all"}))
     assert r["tv"] == "all" and r["outcome"] == "done"
-    assert g1.power == "Active Standby" and c7.power == "Off"
+    await wait_until(lambda: g1.power == "Active Standby" and c7.power == "Off")
     r = ok(await c.call_tool("webos_set_power", {"state": "on", "tv": "Bedroom"}))
     assert r["outcome"] == "done" and r["sent"][0].startswith("wol ") and c7.power == "Active"
     result = await c.call_tool("webos_set_power", {"state": "on", "tv": "all"})

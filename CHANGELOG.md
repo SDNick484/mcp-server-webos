@@ -17,6 +17,7 @@
 - A paired TV that answers the registration with an error, as one that is still booting can (`400 prevent registering your device with TV`), is tried again instead of being marked as needing pairing. `webos_get_status` and `doctor` show the TV's text. A refusal while pairing, or after the TV asked to pair, still ends the attempts. Verified against the simulator only.
 - A stored key the TV refuses is recognized even when the attempt ends while the pairing dialog is up (the TV closes the connection, `webos_get_status`'s 3 s run out, or the call is cancelled). Before, that read as "no answer", and the next attempt showed the dialog again.
 - Connection errors in tool results, `check`, `apps`, `pair`, `capture`, and `doctor` are in this server's words, never the library's text, which holds the TV's address.
+- A TV that has announced its shutdown reads as `standby`, not `on`. webOS keeps reporting "Active" and puts the news in `processing`, so for a few seconds `webos_get_status` said "on", and `webos_set_power` off could come back "unconfirmed: it still reports being on". `power_raw` still shows the TV's own string. A shutdown the TV aborts reads as `on` again. Verified against the simulator only.
 - Shutdown is bounded: TVs are stopped all at once instead of one after another, and a disconnect that does not finish is given up after 3 s. Before, several TVs, or one that stopped answering, could outlast the service's 15 s stop window and end in SIGKILL (#18).
 
 ### Changed
