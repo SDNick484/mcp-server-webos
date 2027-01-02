@@ -430,6 +430,50 @@ async def test_volume_belongs_to_the_receiver_on_external_outputs(home, tvs, run
     assert "audio/setVolume" not in tv.requests
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ({"volumeSyncable": True}, True),
+        ({"volumeSyncable": False}, False),
+        ({"supportvolume": True}, True),  # webOS 4.x
+        ({"supportvolume": False}, False),
+        ({}, None),
+        ({"volumeSyncable": "true"}, None),
+        ({"volumeSyncable": 1}, None),
+        ({"supportvolume": None}, None),
+    ],
+)
+async def test_volume_syncable_values(home, tvs, running, status, expected):
+    # ASSUMPTION W-VOLUME-SYNCABLE: the C7's flat payload, with each key set in turn
+    tv = await tvs("c7")
+    tv.volume_extra = status
+    c = await connected(await running(register(tv)))
+    assert c.snapshot()["volume_syncable"] is expected
+
+
+@pytest.mark.parametrize(("profile", "expected"), [("c7", None), ("g1", None), ("c5-webos25", False)])
+async def test_volume_syncable_per_profile(home, tvs, running, profile, expected):
+    tv = await tvs(profile)
+    c = await connected(await running(register(tv)))
+    assert c.snapshot()["volume_syncable"] is expected
+
+
+async def test_volume_stays_refused_when_the_tv_says_it_is_syncable(home, tvs, running):
+    tv = await tvs("c5-webos25")
+    tv.volume_syncable = True
+    c = await connected(await running(register(tv)))
+    s = c.snapshot()
+    assert s["volume_syncable"] is True and s["volume_owner"] == "external" and "volume" not in s["capabilities"]
+    [limit] = [x for x in s["limitations"] if x.startswith("volume:")]
+    assert "follows its volume" in limit and '"volume_owner": "tv"' in limit and "config.json" in limit
+    with pytest.raises(WebOsError, match="belongs to the receiver"):
+        await c.set_volume(10)
+    with pytest.raises(WebOsError, match="belongs to the receiver"):
+        await c.set_mute(True)
+    assert "audio/setVolume" not in tv.requests and "audio/setMute" not in tv.requests
+    assert c.tv.volume_owner == "auto"
+
+
 async def test_volume_capped_on_tv_speakers(home, tvs, running):
     tv = await tvs("c7")
     c = await connected(await running(register(tv, max_volume=30)))

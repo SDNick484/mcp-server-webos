@@ -223,6 +223,8 @@ async def webos_get_status(tv: TvArg = None) -> StatusReport:
     <important_notes>
     - Start here before issuing media or input commands.
     - When `volume_owner` is "external", volume control belongs to the AVR (`onkyo_set_volume`), not this TV.
+    - `volume_syncable` is what the TV says about whether a volume level set on it reaches the sound device
+      (null: it doesn't say). Informational: true doesn't lift the refusal on an "external" owner.
     - Stale status indicates the TV is in standby or powered off; wake with `webos_set_power(state="on")`.
     </important_notes>
     """

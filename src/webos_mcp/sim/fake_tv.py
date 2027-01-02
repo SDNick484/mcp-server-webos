@@ -135,6 +135,10 @@ class FakeTv:
         self.volume = 12
         self.muted = False
         self.sound_output = p.sound_output
+        # volumeSyncable in the volume status (ASSUMPTION W-VOLUME-SYNCABLE); None: not sent. Set before a client
+        # connects. volume_extra: any other keys of the status, e.g. webOS 4.x's supportvolume
+        self.volume_syncable = p.volume_syncable
+        self.volume_extra: dict[str, Any] = {}
         self.apps = [dict(a) for a in p.apps]
         self.inputs = [dict(i) for i in p.inputs]
         self.media: list[dict[str, Any]] = []
@@ -497,9 +501,7 @@ class FakeTv:
         if uri == "audio/getStatus":
             return {"mute": self.muted, "volume": self.volume}
         if uri == "audio/getVolume":
-            if p.volume_flat:
-                return {"volume": self.volume, "muted": self.muted}
-            return {"volumeStatus": {"volume": self.volume, "muteStatus": self.muted, "soundOutput": self.sound_output}}
+            return self._volume_payload()
         if uri == "com.webos.applicationManager/listLaunchPoints":
             return {"launchPoints": self.apps}
         if uri == "tv/getExternalInputList":
@@ -600,14 +602,19 @@ class FakeTv:
         await self._notify("com.webos.applicationManager/getForegroundAppInfo", {"appId": app_id})
         await self._notify("com.webos.media/getForegroundAppInfo", {"foregroundAppInfo": self.media})
 
+    def _volume_payload(self) -> dict[str, Any]:
+        """audio/getVolume, reply and push alike: flat on older webOS, else under volumeStatus."""
+        status: dict[str, Any] = {"volume": self.volume}
+        if self.volume_syncable is not None:
+            status["volumeSyncable"] = self.volume_syncable
+        status |= self.volume_extra
+        if self.profile.volume_flat:
+            return status | {"muted": self.muted}
+        return {"volumeStatus": status | {"muteStatus": self.muted, "soundOutput": self.sound_output}}
+
     async def _audio_changed(self) -> None:
         await self._notify("audio/getStatus", {"mute": self.muted, "volume": self.volume})
-        volume = (
-            {"volume": self.volume}
-            if self.profile.volume_flat
-            else {"volumeStatus": {"volume": self.volume, "muteStatus": self.muted}}
-        )
-        await self._notify("audio/getVolume", volume)
+        await self._notify("audio/getVolume", self._volume_payload())
 
     # --- the pointer (button) socket ----------------------------------------------------
     async def _pointer(self, request: web.Request) -> web.WebSocketResponse:

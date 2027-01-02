@@ -201,6 +201,29 @@ async def test_volume_refused_where_the_receiver_owns_it(two_tvs):
     assert c7.volume == 15
 
 
+async def test_status_gives_one_boolean_from_the_volume_status(home, tvs, fast_clients):
+    # ASSUMPTION W-VOLUME-SYNCABLE
+    g1, c5 = await tvs("g1"), await tvs("c5-webos25")
+    c5.volume_syncable = True
+    c5.volume_extra = {"volumeLimiter": "marker-limiter", "callerId": "marker-caller", "markerKey": 1}
+    register(g1)
+    register(c5)
+    async with Client(server.mcp) as c:
+        await wait_until(lambda: all(x.reachable and x.cache.sound_output for x in server.registry().clients))
+        result = await c.call_tool("webos_get_status", {})
+        by_name = {s["tv"]: s for s in ok(result)["tvs"]}
+        assert by_name["Office"]["volume_syncable"] is True
+        assert by_name["Family Room"]["volume_syncable"] is None
+        assert not any("follows its volume" in x for x in by_name["Family Room"]["limitations"])
+        resource = (await c.read_resource("webos://tvs")).contents[0].text
+        for out in (text(result), str(result.structured_content), resource):
+            assert "marker" not in out and "volumeLimiter" not in out and "callerId" not in out
+        for tool, args in (("webos_set_volume", {"level": 10}), ("webos_set_mute", {"muted": True})):
+            refused = await c.call_tool(tool, args | {"tv": "Office"})
+            assert refused.is_error and "belongs to the receiver" in text(refused)
+    assert "audio/setVolume" not in c5.requests and "audio/setMute" not in c5.requests
+
+
 async def test_volume_range_is_validated_by_the_schema(two_tvs):
     c, *_ = two_tvs
     result = await c.call_tool("webos_set_volume", {"level": 101, "tv": "Bedroom"})

@@ -105,6 +105,7 @@ class Profile:
     pairing_types: tuple[str, ...]
     sound_output: str  # ASSUMPTION W-SOUND-OUTPUT
     volume_flat: bool  # audio/getVolume without the volumeStatus wrapper (older webOS)
+    volume_syncable: bool | None  # volumeSyncable in the volume status; None: not sent (W-VOLUME-SYNCABLE)
     media_info: bool  # com.webos.media/getForegroundAppInfo exists; False: 404 (ASSUMPTION W-NOW-PLAYING)
     ime_lengths: bool  # a focused field reports surroundingTextLength (ASSUMPTION W-IME-LENGTH)
     search_links: bool  # YouTube acts on a contentTarget search link (ASSUMPTION W-YOUTUBE-SEARCH)
@@ -136,6 +137,7 @@ PROFILES: dict[str, Profile] = {
         pairing_types=("PROMPT", "PIN"),
         sound_output="tv_speaker",
         volume_flat=True,
+        volume_syncable=None,  # neither field in the C7's capture (fixtures/c7.json)
         media_info=False,  # 404, as on the G1: the C7's capture, 2026-10-17 (W-NOW-PLAYING)
         ime_lengths=False,  # the C7 in LG's search, 2026-11-09
         search_links=False,  # YouTube ignored contentTarget on the C7, 2026-11-09
@@ -160,6 +162,7 @@ PROFILES: dict[str, Profile] = {
         pairing_types=("PROMPT", "PIN", "COMBINED"),
         sound_output="external_arc",
         volume_flat=False,
+        volume_syncable=None,  # neither field in the G1's capture (fixtures/g1.json); webOS 6: aiowebostv PR #790
         media_info=False,  # 404 on webOS 6: the G1's capture, 2026-10-16 (W-NOW-PLAYING)
         ime_lengths=True,  # the G1 in LG's search, 2026-11-09
         search_links=True,  # the G1, 2026-11-09
@@ -184,6 +187,7 @@ PROFILES: dict[str, Profile] = {
         pairing_types=("PROMPT", "PIN", "COMBINED"),
         sound_output="external_arc",
         volume_flat=False,
+        volume_syncable=False,  # the Office C5's capture (fixtures/c5-webos25.json)
         media_info=True,  # the Office C5's capture, 2026-10-16
         ime_lengths=True,  # the Office C5 in LG's search, 2026-11-09
         search_links=True,  # the Office C5, 2026-11-09
@@ -208,6 +212,7 @@ PROFILES: dict[str, Profile] = {
         pairing_types=("PIN", "PROMPT", "COMBINED", "LGSWITCH-PIN"),  # G5 hello, HA core #172703
         sound_output="external_arc",
         volume_flat=False,
+        volume_syncable=False,  # as on webOS 25 (GUESSED); webOS 22 and later send it: aiowebostv PR #790
         media_info=True,  # as on webOS 25 (GUESSED)
         ime_lengths=True,  # as on webOS 25 (GUESSED)
         search_links=True,  # as on webOS 25 (GUESSED)

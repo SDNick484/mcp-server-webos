@@ -361,6 +361,13 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "medium",
     ),
     Assumption(
+        "W-VOLUME-SYNCABLE",
+        "The volume status says whether a level set on the TV reaches the sound device: volumeSyncable on webOS 22 "
+        "and later, supportvolume on webOS 4.x, neither on webOS 5 and 6.",
+        "aiowebostv PR #790 (WebOsTvState.volume_status); the Office C5's capture has volumeSyncable false",
+        "low",
+    ),
+    Assumption(
         "W-APP-IDS",
         "The default allow-list's app ids (netflix, youtube.leanback.v4, amazon, ...) match what listLaunchPoints "
         "reports on each TV.",

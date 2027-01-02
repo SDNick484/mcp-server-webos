@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `webos_get_status` reports `volume_syncable`: whether the TV says a volume level set on it is passed on to the sound device (`true`, `false`, or `null` where it doesn't say). When it is `true` and the volume belongs to the receiver, the limitation says how to opt in with `"volume_owner": "tv"`. The refusal of volume and mute is unchanged. Verified against the simulator only.
+
 ### Security
 
 - A TV that answers on both ports (the G1) now gets its client key over TLS on port 3001 instead of unencrypted on port 3000: aiowebostv 2.x tries 3001 first. A TV paired before this has no saved certificate, so only its deviceUUID is checked, as before; `doctor` says so, and running `pair` again saves the certificate. The server never adopts one by itself.

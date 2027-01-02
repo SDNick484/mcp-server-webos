@@ -42,6 +42,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | `capture`'s picture-settings reads | verified against simulator only | 15 |
 | `webos_get_picture` (picture mode, signal type, settings) | verified against simulator only | 15 |
 | aiowebostv 2.0.x: TLS first, existing keys over TLS, unsigned manifest, stale key and reconnects again | verified against simulator only | 16 |
+| `webos_get_status`: `volume_syncable` (does the TV's volume reach the sound device) | verified against simulator only | 19 |
 
 ## Before you start
 
@@ -450,6 +451,34 @@ time mcp-server-webos check --tv Bedroom              # three times; the C7
 | Stale key: fails fast, dialog gone, one dialog only (W-STALE-KEY, W-PROMPT-DISMISS) | | | |
 | Off, Wake-on-LAN, and reconnected (W-WOL, W-HELLO-1008) | | | |
 | webOS 26: no 403 (W-SIGNED-403) | n/a | n/a | |
+
+## 19. Does the TV's volume reach the sound device
+
+`webos_get_status` reports `volume_syncable`: what the TV says about passing a volume level on to the sound
+device (W-VOLUME-SYNCABLE). For each TV, read it twice, once with sound on the TV's own speakers and once
+with the receiver on eARC/ARC, and change the output with the TV's remote.
+
+```sh
+mcp-server-webos call webos_get_status tv="Family Room"
+```
+
+With the receiver, press volume on the TV's own remote a few times and watch the level on the receiver's
+display, not the TV's on-screen bar. Write down the field and whether the receiver's level moved. Expected from
+aiowebostv PR #790 and the captures: null on the C7 and the G1, and `false` on the C5. `webos_set_volume` must
+still refuse with the receiver, whatever the field says.
+
+The remote sends steps and `webos_set_volume` sets a level, and the upstream account of the field is about
+setting a level, so the keys may move a receiver that reads `false`. To test the level itself, set
+`"volume_owner": "tv"` for that TV, restart the server, call `webos_set_volume` with a quiet level, watch the
+receiver, and then put `volume_owner` back and restart.
+
+| Check | Bedroom C7 | Family Room G1 | Office C5 |
+| --- | --- | --- | --- |
+| volume_syncable on TV speakers (W-VOLUME-SYNCABLE) | | | |
+| volume_syncable with the receiver on eARC/ARC (W-VOLUME-SYNCABLE) | n/a | | |
+| With the receiver: the remote's volume keys change its level | n/a | | |
+| With the receiver: webos_set_volume still refused | n/a | | |
+| With volume_owner "tv": webos_set_volume moves the receiver's level | n/a | | |
 
 ## Recording results
 
