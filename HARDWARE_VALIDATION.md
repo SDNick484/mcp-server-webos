@@ -41,6 +41,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | `webos_search_app` (YouTube search link) | verified on hardware (2026-11-10 through the tool: G1 and C5 show results, C7 refused) | 14 |
 | `capture`'s picture-settings reads | verified against simulator only | 15 |
 | `webos_get_picture` (picture mode, signal type, settings) | verified against simulator only | 15 |
+| aiowebostv 2.0.x: TLS first, existing keys over TLS, unsigned manifest, stale key and reconnects again | verified against simulator only | 16 |
 
 ## Before you start
 
@@ -95,7 +96,7 @@ mcp-server-webos pair --host <tv ip> --name "Family Room" --alias G1
 ```
 
 - The TV shows a pairing request: accept it with the remote. `pair` waits up to 60 s. Note how
-  long the TV keeps the dialog up if you don't answer (ASSUMPTION W-PAIR-WINDOW).
+  long the TV keeps the dialog up if you don't answer (ASSUMPTION W-PAIR-WINDOW: about 120 s).
 - It prints the model, platform and the MACs it will use. Check the MAC against the TV's
   network settings: the *connected* interface must be first (W-MAC-SOURCE).
 - Run `pair` again: no dialog should appear the second time (W-REGISTERED-DIRECT; the key is
@@ -409,6 +410,46 @@ mcp-server-webos call webos_get_picture tv=Office
 | A list with a refused key is refused (W-PICTURE-ALL-OR-NOTHING) | | | |
 | truMotionMode needs current_app (W-TRUMOTION-APP) | | | |
 | Contract test passes with the new capture | | | |
+
+## 16. aiowebostv 2.0.x
+
+The library under everything here went from 0.10 to 2.0.3, so this step runs the connection again on all
+three TVs. Do it before a release is cut. Use the config directory the service uses, or a copy of it: the point
+is the pairings that exist. On the C5, run it on webOS 25 first, and again on webOS 26 if it has taken it.
+
+```sh
+mcp-server-webos doctor --tv "Family Room"            # before pairing again: note the session line and its hint
+mcp-server-webos pair --host <tv ip> --name "Family Room"
+mcp-server-webos doctor --tv "Family Room"            # after
+time mcp-server-webos check --tv Bedroom              # three times; the C7
+```
+
+1. **Existing key, no dialog.** Run `check` for each TV and watch the screen: no dialog, and "power on". For
+   the G1 this is the first time its key goes over port 3001 (W-TLS-UNPINNED). If a dialog appears, the key
+   does not carry over: note it, and pair again.
+2. **Which port.** `doctor`'s session line says it: 3001 on the G1 and the C5, 3000 on the C7 (W-PORTS).
+3. **The C7's port 3001.** `doctor`'s tcp line says "closed" for 3001 either way, so go by time: a refusal is
+   immediate, and a silent port adds 2 s to every connect (W-WSS-ATTEMPT). If `check` takes over 2 s, note how long.
+4. **The G1's certificate.** Before pairing again, `doctor` says "on TLS without a saved certificate" and gives the
+   `pair` command. `pair` says "on port 3001" and that the certificate is saved; after it the remark is gone.
+5. **A stale key still fails fast.** As in step 3, remove this server from the TV's paired devices and run
+   `doctor`: it hangs up at once, the dialog goes away within a second or two, and a running server shows
+   `needs_pairing` with no second dialog (W-STALE-KEY, W-PROMPT-DISMISS). Pair again afterwards.
+6. **Off, on, and back.** `webos_set_power` off, then on (W-WOL), with a server running: it reconnects by
+   itself, on the same port as before. On the G1 after pairing again, an error about "no TLS certificate (plain
+   port 3000)" while it wakes means port 3000 came up before 3001: note it, and whether the next attempt connects.
+
+| Check | Bedroom C7 | Family Room G1 | Office C5 |
+| --- | --- | --- | --- |
+| webOS version this ran on | | | |
+| Existing key: connects, no dialog (W-MANIFEST, W-TLS-UNPINNED) | | | |
+| Session port (W-PORTS) | | | |
+| Seconds for a connect; 3001 refuses or is silent (W-WSS-ATTEMPT) | | n/a | n/a |
+| doctor before pairing again: no saved certificate (W-TLS-UNPINNED) | n/a | | n/a |
+| doctor after pairing again: nothing about the certificate (W-TLS-CERT) | n/a | | |
+| Stale key: fails fast, dialog gone, one dialog only (W-STALE-KEY, W-PROMPT-DISMISS) | | | |
+| Off, Wake-on-LAN, and reconnected (W-WOL, W-HELLO-1008) | | | |
+| webOS 26: no 403 (W-SIGNED-403) | n/a | n/a | |
 
 ## Recording results
 

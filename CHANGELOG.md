@@ -2,12 +2,22 @@
 
 ## [Unreleased]
 
+### Security
+
+- A TV that answers on both ports (the G1) now gets its client key over TLS on port 3001 instead of unencrypted on port 3000: aiowebostv 2.x tries 3001 first. A TV paired before this has no saved certificate, so only its deviceUUID is checked, as before; `doctor` says so, and running `pair` again saves the certificate. The server never adopts one by itself.
+- `pair` registers only on a connection that shows the certificate its first hello saw, so a slow port 3001 can't turn a TLS pairing into an unencrypted one or drop a saved certificate.
+- The registration manifest stays the unsigned one. aiowebostv 2.x sends LG's signed manifest first, which would give the client key permissions this server never uses, and which webOS 26 refuses.
+
 ### Fixed
 
+- A stored key the TV refuses is recognized even when the attempt ends while the pairing dialog is up (the TV closes the connection, `webos_get_status`'s 3 s run out, or the call is cancelled). Before, that read as "no answer", and the next attempt showed the dialog again.
+- Connection errors in tool results, `check`, `apps`, `pair`, `capture`, and `doctor` are in this server's words, never the library's text, which holds the TV's address.
 - Shutdown is bounded: TVs are stopped all at once instead of one after another, and a disconnect that does not finish is given up after 3 s. Before, several TVs, or one that stopped answering, could outlast the service's 15 s stop window and end in SIGKILL (#18).
 
 ### Changed
 
+- aiowebostv is now `>=2.0.3,<2.1` (was `>=0.9.2,<0.11`). Its fixes cover failures this server can hit: a disconnect that can't hang, requests that fail at once when the TV closes the connection, and a malformed message that no longer drops the connection. It adds one dependency, `wakeonlan` (pure Python), which this server doesn't use. What changes here: port 3001 is tried before 3000, also by `pair`, `discover`, and the search for a TV that moved; an attempt against a TV that is off takes about 4 s instead of 2; and a TV with only port 3000 may take up to 2 s longer to connect. Verified against the simulator only.
+- `pair` says which port the session is on, and whether the certificate was saved.
 - The minimum `mcp` is now 2.4 (was 2.3), the release the tests run on, so an upgrade of an existing install moves to it. The minimum PyJWT is now 2.15 (was 2.10): older versions can raise a `RecursionError` in the key lookup of the Cloudflare Access check (GHSA-42vr-xj54-vc7v).
 
 ## [0.2.0] - 2026-12-22

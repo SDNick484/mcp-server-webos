@@ -31,7 +31,7 @@ protocol and will probably work, but nothing is promised for them.
 | Room | Model | Platform | Control port | Notes |
 | --- | --- | --- | --- | --- |
 | Bedroom | OLED65C7P-U (2017 C7) | webOS 3.5 (reports 3.9.3) | 3000 (ws) | no `now_playing` (no media service) |
-| Family Room | OLED77G1PUA (2021 G1) | webOS 6.5 (reports 6.5.3) | 3000 (ws); 3001 (wss) also open | no `now_playing` (no media service) |
+| Family Room | OLED77G1PUA (2021 G1) | webOS 6.5 (reports 6.5.3) | 3001 (wss); 3000 (ws) also open | no `now_playing` (no media service) |
 | Office | OLED65C5PUA (2025 C5) | webOS 25 (26 on offer) | 3001 (wss) | webOS 26 changed pairing (see below) |
 
 A TV usually sits on one HDMI input from an Onkyo receiver, and **volume belongs to the
@@ -45,8 +45,9 @@ server's cheat sheet for it.
 
 In August 2026 LG's webOS 26 firmware started rejecting the signed registration manifest that
 every SSAP client had sent since 2014 (`403 Pairing rejected: blacklisted certificate detected`,
-before any dialog). aiowebostv 0.9.2 switched to an unsigned manifest, which webOS 26 accepts;
-this server requires at least that version. LG has been rolling webOS 26 out to 2025 sets since
+before any dialog). webOS 26 accepts an unsigned manifest, and that is the only one this server sends.
+aiowebostv 2.x sends the signed one first and retries without it; here that is turned off, because the
+signed manifest would also give the client key permissions this server never uses. LG has been rolling webOS 26 out to 2025 sets since
 late August, and there is no way back, so HARDWARE_VALIDATION.md captures the C5 on webOS 25
 before it updates.
 
@@ -88,11 +89,17 @@ the TV's identity first (its deviceUUID, from the keyless hello), then saves:
   never logged, never in `config.json`, never in a tool result;
 - the TV in `config.json`: name, aliases (your `--alias`es and the model), address, MACs for
   Wake-on-LAN (the connected interface first; `--mac` if they can't be read), model, platform,
-  and the TLS certificate's fingerprint.
+  and the TLS certificate's fingerprint (not for a TV with only port 3000, which has none).
 
 Both live in `~/.config/mcp-server-webos` (or `$WEBOS_CONFIG_DIR`), 0700. A running server
 notices a new key and connects with it, without a restart. Re-running `pair` for the same TV
 updates its entry and keeps your hand edits.
+
+**Paired a TV before this server used TLS first?** A TV that answers on both ports (the G1) was paired on
+port 3000, so no certificate was saved for it. It now connects over TLS with the key it has, which
+should need no new pairing (W-TLS-UNPINNED), but only its deviceUUID says it is the right TV. `doctor`
+points this out; run `pair` again to save the certificate, and the key then only goes to a device that
+shows it.
 
 ```sh
 mcp-server-webos check        # connect once to each TV: platform, what works, what doesn't
@@ -303,15 +310,19 @@ every action returns `outcome: "dry_run"` with what it would have sent.
 Each TV has one long-lived WebSocket (the TV pushes changes over subscriptions) and a supervisor:
 
 - **Off:** a TV that is off has no socket. The supervisor retries every ~10 s, so a TV turned on
-  by its remote shows up within ~10 s. `webos_get_status` on a stale TV first makes one connect attempt
+  by its remote shows up within ~15 s. `webos_get_status` on a stale TV first makes one connect attempt
   of at most 3 s, then answers with `stale`, `as_of` and `error`.
+- **TLS first:** each connect tries port 3001 (TLS), then port 3000 (plain) if 3001 refuses or says
+  nothing for 2 s. So the client key crosses the network unencrypted only for a TV that has nothing
+  but port 3000. A TV whose certificate was saved never gets its key on port 3000.
 - **Stale key:** if the TV no longer accepts the stored key (a reset, or a firmware update), it
   wants to show its pairing dialog. The server hangs up at once, marks the TV `needs_pairing` and
   stops trying until `pair` writes a new key. That's one dialog, not one every 10 s.
-- **Moved:** the key is only sent after the TV's hello shows the paired deviceUUID and, for a TV
-  that talks TLS (port 3001), the connection shows the certificate `pair` saw. If another device
+- **Moved:** the key is only sent after the TV's hello shows the paired deviceUUID and, when `pair`
+  saved a certificate (any TV paired over TLS), the connection shows that certificate. If another device
   has the address, the server looks for the TV by SSDP and adopts a new address only when both
-  match. A TV on plain port 3000 has no certificate, so there the deviceUUID is the only check.
+  match. Without a saved certificate (plain port 3000, or a pairing from before TLS came first) the
+  deviceUUID is the only check.
 - **New certificate:** if a firmware update or a reset changes a TV's certificate, the TV shows as
   unreachable and the error gives the `pair` command to run. No key is sent until then, and a
   running server notices the new pairing.
@@ -319,7 +330,7 @@ Each TV has one long-lived WebSocket (the TV pushes changes over subscriptions) 
   working (see `compat.py`).
 
 `compat.py` holds every dependency on aiowebostv internals, with contract tests; that is why the
-dependency is pinned `<0.11`.
+dependency is pinned to one minor version (`>=2.0.3,<2.1`).
 
 ## HTTP and Cloudflare Access
 
@@ -526,12 +537,14 @@ says which step confirms each.
 | `W-REGISTERED-DIRECT` | high | hardware-verified |
 | `W-STALE-KEY` | medium | simulator-only |
 | `W-PROMPT-DISMISS` | low | simulator-only |
-| `W-PAIR-WINDOW` | low | simulator-only |
+| `W-PAIR-WINDOW` | medium | simulator-only |
 | `W-HELLO-VERSION` | high | hardware-verified |
 | `W-SWINFO-401` | high | hardware-verified |
 | `W-UUID-STABLE` | medium | simulator-only |
 | `W-PORTS` | medium | simulator-only |
 | `W-PORT3000-CLOSE` | medium | simulator-only |
+| `W-TLS-UNPINNED` | low | simulator-only |
+| `W-WSS-ATTEMPT` | low | simulator-only |
 | `W-TLS-CERT` | low | simulator-only |
 | `W-MULTI-CLIENT` | medium | simulator-only |
 | `W-INPUT-SOCKET` | medium | hardware-verified |

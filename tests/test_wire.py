@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import aiohttp
 import pytest
 from aiowebostv import WebOsClient, WebOsTvPairError
 from aiowebostv import webos_client as wc
-from aiowebostv.exceptions import WebOsTvResponseTypeError
+from aiowebostv.exceptions import WebOsTvConnectionError, WebOsTvResponseTypeError
 
 from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, Faults
 
@@ -23,9 +24,9 @@ pytestmark = pytest.mark.anyio
 
 @pytest.mark.parametrize(
     ("profile", "port", "power_state"),
-    # The G1 answers plain ws on 3000 as well as wss on 3001, and aiowebostv takes 3000 (its doctor run)
+    # The G1 answers plain ws on 3000 as well as wss on 3001, and aiowebostv tries 3001 first
     # Every TV answers getPowerState, the C7 included (its capture); the no-power-state case is a fault below
-    [("c7", 3000, True), ("g1", 3000, True), ("c5-webos25", 3001, True), ("c5-webos26", 3001, True)],
+    [("c7", 3000, True), ("g1", 3001, True), ("c5-webos25", 3001, True), ("c5-webos26", 3001, True)],
 )
 async def test_pairs_and_subscribes(tvs, profile, port, power_state):
     # ASSUMPTION W-PORTS, W-MANIFEST, W-SUBSCRIBE
@@ -61,12 +62,18 @@ async def test_no_power_state_means_on_while_an_app_is_in_front(tvs):
         await client.disconnect()
 
 
-async def test_aiowebostv_sends_no_signature(tvs):
+async def test_aiowebostv_sends_a_signature_first(tvs):
+    # ASSUMPTION W-SIGNED-403: signed, then unsigned on the same socket once webOS 26 refuses it. compat.py replaces
+    # the method that retries, so it must never send the signed one (test_compat).
     tv = await tvs("c5-webos26")
     client = WebOsClient(tv.host, None)
     await client.connect()
     await client.disconnect()
-    assert tv.events("register") == [("register", {"signed": False, "with_key": False})]
+    assert tv.events("register") == [
+        ("register", {"signed": True, "with_key": False}),
+        ("register", {"signed": False, "with_key": False}),
+    ]
+    assert len([e for e in tv.events("connect") if e[2] == "ws"]) == 1
 
 
 async def test_webos26_blacklists_the_old_signed_manifest(tvs):
@@ -89,9 +96,8 @@ async def test_webos26_blacklists_the_old_signed_manifest(tvs):
     assert reply["error"] == BLACKLISTED and tv.events("prompt") == []
 
 
-async def test_a_silent_port_3000_is_not_a_reason_to_fall_back(tvs, monkeypatch):
-    # ASSUMPTION W-PORT3000-CLOSE: aiowebostv tries 3001 only after a refusal or a failed
-    # handshake. A port that accepts and then says nothing ends in a timeout instead.
+async def test_port_3000_is_left_alone_while_3001_answers(tvs):
+    # ASSUMPTION W-PORT3000-CLOSE: whatever 3000 does (here: accept and say nothing), nobody asks it
     import dataclasses
 
     from webos_mcp.sim.fake_tv import FakeTv
@@ -100,22 +106,35 @@ async def test_a_silent_port_3000_is_not_a_reason_to_fall_back(tvs, monkeypatch)
     tv = FakeTv(dataclasses.replace(PROFILES["c5-webos25"], port3000="blackhole"), host="127.0.0.6")
     await tv.start()
     try:
-        client = WebOsClient(tv.host, None, connect_timeout=0.3)
-        with pytest.raises(TimeoutError):
-            await client.connect()
-        assert not [e for e in tv.events("connect") if e[2] == "ws"]
+        client = WebOsClient(tv.host, None, connect_timeout=0.5)
+        await client.connect()
+        await client.disconnect()
+        assert tv.events("connect") == [("connect", 3001, "ws")]
     finally:
         await tv.stop()
 
 
-async def test_a_stale_key_looks_like_an_unreachable_tv(tvs, monkeypatch):
-    # ASSUMPTION W-STALE-KEY: the TV shows the dialog again; plain aiowebostv then waits and
-    # reports a bare TimeoutError, the same as a TV that is off. compat.py exists for this.
-    monkeypatch.setattr(wc, "RECEIVE_TIMEOUT", 0.3)
+async def test_a_silent_port_3001_costs_one_connect_timeout(tvs):
+    # ASSUMPTION W-WSS-ATTEMPT, W-PORTS: a timeout is a reason to fall back to plain ws on 3000
+    tv = await tvs("c7", faults=Faults(silent_3001=True))
+    client = WebOsClient(tv.host, None, connect_timeout=0.5)
+    t0 = time.monotonic()
+    await client.connect()
+    await client.disconnect()
+    assert time.monotonic() - t0 >= 0.5
+    assert tv.events("connect") == [("connect", 3001, "silent"), ("connect", 3000, "ws")]
+
+
+async def test_a_stale_key_leaves_the_dialog_up(tvs, monkeypatch):
+    # ASSUMPTION W-STALE-KEY: the TV shows the dialog again; plain aiowebostv then waits for someone to
+    # accept it (130 s), and says what an unreachable TV would. compat.py exists for this.
+    assert wc.PAIRING_TIMEOUT > 60
+    monkeypatch.setattr(wc, "PAIRING_TIMEOUT", 0.3)
     tv = await tvs("g1", pairing="ignore")
     client = WebOsClient(tv.host, "0" * 32)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(WebOsTvConnectionError) as exc:
         await client.connect()
+    assert isinstance(exc.value.__cause__, TimeoutError)
     assert tv.events("prompt") == [("prompt",)]
 
 
@@ -123,8 +142,9 @@ async def test_a_refused_pointer_socket_fails_the_whole_connection(tvs):
     # ASSUMPTION W-INPUT-SOCKET: plain aiowebostv gives up on everything, not just buttons.
     tv = await tvs("g1", faults=Faults(deny={"com.webos.service.networkinput/getPointerInputSocket": DENIED}))
     client = WebOsClient(tv.host, None)
-    with pytest.raises(WebOsTvResponseTypeError):
+    with pytest.raises(WebOsTvConnectionError) as exc:
         await client.connect()
+    assert isinstance(exc.value.__cause__, WebOsTvResponseTypeError)
 
 
 async def test_declined_pairing(tvs):

@@ -11,9 +11,11 @@ import pytest
 from webos_mcp import client as client_module
 from webos_mcp import keystore, picture, server, wol
 from webos_mcp.client import TvClient, clean
+from webos_mcp.compat import CompatClient
 from webos_mcp.config import DEFAULT_APPS, Settings, TvSettings, load_settings
 from webos_mcp.errors import Unreachable, WebOsError
 from webos_mcp.probe import any_hello
+from webos_mcp.sim.fake_tv import Faults
 
 from .conftest import KEY, fast, fingerprint, no_power_state, no_screen_off, register, wait_until
 
@@ -90,11 +92,9 @@ async def test_tv_without_power_state(home, tvs, running):
 async def test_a_close_before_the_hello_is_an_ordinary_retry(home, tvs, running, caplog):
     # ASSUMPTION W-HELLO-1008: the Office C5 did this; it used to reach the supervisor's catch-all (an ERROR and
     # a full poll interval) instead of being retried like any failed attempt
-    from webos_mcp.sim.fake_tv import Faults
-
     tv = await tvs("c5-webos25", faults=Faults(close_before_hello=2))
     c = await connected(await running(register(tv)))
-    assert c.reachable and tv.events("closed-at-hello") == [("closed-at-hello",)] * 2
+    assert c.reachable and tv.events("closed-at-hello") == [("closed-at-hello",)] * 2 and not c.needs_pairing
     assert not [r for r in caplog.records if "supervisor failed" in r.getMessage()]
 
 
@@ -172,6 +172,126 @@ async def test_a_stale_key_never_loops_the_pairing_dialog(home, tvs, running):
     assert not c.needs_pairing
 
 
+@pytest.mark.parametrize("how", ["timeout", "cancelled"])
+async def test_an_attempt_cut_short_with_the_dialog_up_is_not_repeated(home, tvs, how):
+    # ASSUMPTION W-STALE-KEY: get_status's short attempt can end inside the grace period after a PROMPT (a
+    # silent port 3001 uses up most of it, W-WSS-ATTEMPT). Calling that "no answer" would show the dialog
+    # again on the next attempt.
+    tv = await tvs("g1", accept_after=60)
+    register(tv)
+    tv.keys.clear()
+    settings = load_settings()
+    c = fast(TvClient(settings.tv("Family Room"), settings))
+    try:
+        if how == "timeout":
+            c.refresh_timeout = 1.0
+            await c.refresh()
+        else:
+            call = asyncio.create_task(c.refresh())
+            await wait_until(lambda: tv.events("prompt"))
+            await asyncio.sleep(0.1)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+        assert c.needs_pairing and "no longer accepts the stored key" in c.error
+        await c.refresh()
+        assert tv.events("prompt") == [("prompt",)]
+    finally:
+        await c.stop()
+
+
+async def test_a_cancelled_attempt_leaves_no_connection_behind(home, tvs):
+    # aiowebostv 2.x goes on connecting when the caller of connect() is cancelled
+    tv = await tvs("c7")
+    register(tv)
+    tv.faults.slow = 0.2
+    made = []
+
+    def factory(*args, **kwargs):
+        made.append(CompatClient(*args, **kwargs))
+        return made[-1]
+
+    settings = load_settings()
+    c = fast(TvClient(settings.tv("Bedroom"), settings, client_factory=factory))
+    call = asyncio.create_task(c.refresh())
+    await wait_until(lambda: tv.events("connect"))
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not made[0].connect_task_active() and not made[0].is_connected()
+    assert not c.reachable and not c.needs_pairing
+    await wait_until(lambda: not tv._sockets)
+
+
+async def test_a_pairing_from_port_3000_carries_over_to_tls(home, tvs, running):
+    # ASSUMPTION W-TLS-UNPINNED: the G1. Nothing is adopted silently: `pair` is what saves a certificate
+    tv = await tvs("g1")
+    c = await connected(await running(register(tv)))
+    assert c.client.port() == 3001 and tv.events("prompt") == []
+    assert c.tv.cert_sha256 is None and load_settings().tv("Family Room").cert_sha256 is None
+
+
+async def test_a_pinned_tv_never_gets_its_key_over_the_plain_port(home, tvs):
+    # ASSUMPTION W-TLS-CERT: port 3001 is silent (waking, or blocked), and the library falls back to 3000
+    tv = await tvs("g1")
+    name = register(tv, cert_sha256=fingerprint(tv))
+    await tv._network_down()
+    tv.faults.silent_3001 = True
+    await tv._network_up()
+    settings = load_settings()
+    c = fast(TvClient(settings.tv(name), settings))
+    assert not await c.connect_once(10.0)
+    assert "no TLS certificate (plain port 3000)" in c.error and not c.needs_pairing
+    assert tv.events("connect")[-1] == ("connect", 3000, "ws") and tv.events("register") == []
+
+
+async def test_a_tv_whose_tls_port_is_silent_still_connects(home, tvs, running):
+    # ASSUMPTION W-WSS-ATTEMPT
+    tv = await tvs("c7", faults=Faults(silent_3001=True))
+    c = await connected(await running(register(tv)))
+    assert c.client.port() == 3000
+
+
+@pytest.mark.parametrize("fault", ["off", "closes", "refuses", "silent"])
+async def test_no_library_message_reaches_the_model(home, tvs, fault):
+    # aiowebostv's connection errors name the address and quote aiohttp: "Failed to connect to ws://HOST:3000: ..."
+    tv = await tvs("c5-webos25")
+    name = register(tv)
+    if fault == "off":
+        await tv.unplug()
+    elif fault == "closes":
+        tv.faults.close_before_hello = 99
+    elif fault == "refuses":
+        tv.faults.deny = {"audio/getStatus": "500 Application error"}
+    else:
+        tv.faults.slow = 30.0
+    settings = load_settings()
+    c = fast(TvClient(settings.tv(name), settings))
+    c.refresh_timeout = 1.0
+    await c.refresh()
+    said = c.snapshot()["error"]
+    with pytest.raises(Unreachable) as exc:
+        await c.set_volume(5)
+    for text in (said, str(exc.value)):
+        assert tv.host not in text and "://" not in text
+        for word in ("Client", "Connector", "Failed to connect", "Timed out", "handshake", "{"):
+            assert word not in text, text
+    expected = {"off": "connection refused", "closes": "still starting", "refuses": "500 App", "silent": "no answer"}
+    assert expected[fault] in said
+
+
+async def test_a_pinned_tv_with_both_ports_open_is_found_again(home, tvs, running):
+    # ASSUMPTION W-TLS-CERT: the certificate shows only on 3001, so the search has to ask there first
+    g1, c7 = await tvs("g1"), await tvs("c7")
+    register(g1, host=c7.host, cert_sha256=fingerprint(g1))
+
+    async def finder(timeout):
+        return [g1.host]
+
+    c = await connected(await running("Family Room", finder=finder, prober=any_hello))
+    assert c.tv.host == g1.host and c7.events("register") == []
+
+
 async def test_not_paired_waits_quietly(home, tvs, running):
     tv = await tvs("g1")
     register(tv)
@@ -208,7 +328,7 @@ async def test_platform_change_is_saved(home, tvs, running):
 
 
 async def test_the_key_waits_for_the_certificate_seen_at_pairing(home, tvs, running):
-    # ASSUMPTION W-TLS-CERT (on the C5: TLS only, where the G1's session uses plain ws on 3000)
+    # ASSUMPTION W-TLS-CERT
     tv = await tvs("c5-webos25")
     name = register(tv, cert_sha256="00" * 32)
     c = await running(name)

@@ -39,8 +39,9 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "W-MANIFEST",
         "An unsigned registration manifest (every permission in the outer list, no signatures block) pairs on "
         "webOS 3.5, 6, 25 and 26, and grants what this server uses.",
-        "aiowebostv 0.9.2 switched to it (diff of handshake.py 0.9.1 -> 0.9.2); Home Assistant core issue "
-        "#172703 reports it working on webOS 26 sets (G5, C2, G3) with no other change",
+        "aiowebostv 0.9.2 to 0.10.0 sent it, and 2.0.3 falls back to it (registration_msg with signed_manifest "
+        "off: the same 37 permissions and the same message); Home Assistant core issue #172703 reports it working "
+        "on webOS 26 sets (G5, C2, G3) with no other change",
         "high",
         note="Paired on all three TVs (2026-10-16/17: the C7 on 3.9.3, the G1 on 6.5.3, the C5 on webOS 25), "
         "registered later without a dialog, and granted everything used here. Only webOS 26 is left: the C5 "
@@ -52,8 +53,9 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "the error '403 Pairing rejected: blacklisted certificate detected', before showing any dialog.",
         "HA core issue #172703 (websocket captures from a G5 on 11.2.0); lgpowercontrol v4.4 release notes",
         "high",
-        note="Matters only for the C5 after it takes webOS 26. This server never sends a signed manifest; the "
-        "simulator's c5-webos26 profile rejects one so a regression would show.",
+        note="Matters only for the C5 after it takes webOS 26. Never sending a signed manifest is this server's "
+        "choice (compat.py sets signed_manifest off): aiowebostv 2.x sends the signed one first and retries "
+        "unsigned. The simulator's c5-webos26 profile rejects a signed one so a regression would show.",
     ),
     Assumption(
         "W-KEY-SURVIVES",
@@ -78,7 +80,8 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "shows the pairing dialog.",
         "how every SSAP client pairs (aiowebostv, bscpylgtv, LGTVCompanion): the PROMPT flow is the only one",
         "medium",
-        note="The server treats it as 'needs pairing' and stops retrying, so it can't keep showing dialogs.",
+        note="The server treats it as 'needs pairing' and stops retrying, so it can't keep showing dialogs. Left "
+        "to itself, aiowebostv 2.0.3 waits up to 130 s with the dialog on screen, stored key or not.",
     ),
     Assumption(
         "W-PROMPT-DISMISS",
@@ -89,10 +92,11 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
     ),
     Assumption(
         "W-PAIR-WINDOW",
-        "The TV keeps the pairing dialog up for at least 30 s, longer than aiowebostv's own 10 s wait; `pair` "
-        "waits up to 60 s.",
-        "none for the TV's side; aiowebostv 0.10.0 waits RECEIVE_TIMEOUT = 10 s",
-        "low",
+        "The TV keeps the pairing dialog up for longer than the 60 s `pair` waits, and cancels it itself after about "
+        "120 s with an error reply.",
+        "aiowebostv 2.0.3's comment on PAIRING_TIMEOUT = 130 (the TV cancels the prompt after 120 s and replies "
+        "with an error); which TV that was seen on isn't said",
+        "medium",
     ),
     Assumption(
         "W-HELLO-VERSION",
@@ -132,24 +136,44 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
     Assumption(
         "W-PORTS",
         "The C7 answers plain WebSocket on port 3000 only; the G1 answers both plain WebSocket on 3000 and TLS "
-        "on 3001, and aiowebostv uses 3000 when it is open; the C5 answers TLS on 3001 only.",
+        "on 3001; the C5 answers TLS on 3001 only. aiowebostv tries 3001 first, so only the C7's session is on 3000.",
         "LGWebOSRemote README (TLS required from January 2023 firmware; a C1 listed as ssl); an RTI driver's "
-        "notes (3000 only for 2014-2017 sets); the Family Room G1's doctor run",
+        "notes (3000 only for 2014-2017 sets); the Family Room G1's doctor run; aiowebostv 2.0.3 _create_main_ws",
         "medium",
-        note="2026-10-16, Family Room G1 (webOS 6.5.3): 3000 and 3001 both open, and the session registered on "
-        "3000. This used to say 3001 only for the G1. So on the G1 the client key crosses the LAN unencrypted, as "
-        "it does for Home Assistant. The C5's capture has its session on 3001, as claimed; whether its 3000 "
-        "refuses or accepts-then-closes isn't known yet (W-PORT3000-CLOSE). The C7 is not checked yet.",
+        note="2026-10-16, Family Room G1 (webOS 6.5.3): 3000 and 3001 both open. Its session was on 3000 then, "
+        "because aiowebostv 0.10.0 tried 3000 first, so the client key crossed the LAN unencrypted; a session on "
+        "the G1's 3001 has not been seen yet (W-TLS-UNPINNED). The captures have the C5's session on 3001 and the "
+        "C7's on 3000, as claimed; whether the C7's 3001 is closed isn't known yet (W-WSS-ATTEMPT), nor whether "
+        "the C5's 3000 refuses or accepts-then-closes (W-PORT3000-CLOSE).",
     ),
     Assumption(
         "W-PORT3000-CLOSE",
-        "The newest firmware accepts a TCP connection on 3000 and then closes it, which aiowebostv treats as a "
-        "reason to try 3001. A port that accepts and then says nothing is not: aiowebostv only falls back on a "
-        "refused connection or a failed handshake, never on a timeout.",
-        "HA core issue #172703 (a 2026 C6 on 43.21.60); aiowebostv 0.10.0 _create_main_ws",
+        "The newest firmware accepts a TCP connection on 3000 and then closes it. It doesn't matter while 3001 "
+        "answers: aiowebostv turns to 3000 only after 3001 refused, failed, or stayed silent for its connect timeout.",
+        "HA core issue #172703 (a 2026 C6 on 43.21.60); aiowebostv 2.0.3 _create_main_ws",
         "medium",
-        note="The library's half is certain (the simulator's blackhole test shows it). The C5's own behavior "
-        "on 3000 is unknown.",
+        note="The library's half is certain (test_wire shows both directions). The C5's own behavior on 3000 is "
+        "unknown.",
+    ),
+    Assumption(
+        "W-TLS-UNPINNED",
+        "A client key paired on plain port 3000 is accepted over TLS on 3001 without a dialog, so the G1's pairing "
+        "from before aiowebostv 2.x carries over to TLS.",
+        "none: a guess (the key belongs to the TV, and nothing seen ties it to a port)",
+        "low",
+        note="Such a TV has no saved certificate, so its session is encrypted but only the deviceUUID says it is "
+        "the TV, as on port 3000. The server doesn't adopt a certificate on first sight; doctor says so, and "
+        "running `pair` again saves it. If the key isn't accepted there, the TV shows as needs_pairing.",
+    ),
+    Assumption(
+        "W-WSS-ATTEMPT",
+        "A TV with only port 3000 (the C7) refuses a connection to 3001 at once, so aiowebostv's TLS-first attempt "
+        "costs it nothing measurable.",
+        "none for the TV's side; aiowebostv 2.0.3 _create_main_ws and CONNECT_TIMEOUT = 2 s",
+        "low",
+        note="If 3001 drops the connection attempt silently instead, every connect to that TV takes 2 s longer, "
+        "because each attempt here is a new client and the library's memory of what worked last is per client. "
+        "get_status's own 3 s refresh may then run out; the supervisor's attempts have 25 s.",
     ),
     Assumption(
         "W-TLS-CERT",
@@ -181,7 +205,7 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "W-SUBSCRIBE",
         "The eight state subscriptions aiowebostv opens on connect each succeed or answer 404; any other error "
         "(e.g. 401) fails the whole connection.",
-        "aiowebostv 0.10.0 _get_states_and_subscribe_state_updates (only WebOsTvServiceNotFoundError is suppressed)",
+        "aiowebostv 2.0.3 _get_states_and_subscribe_state_updates (only WebOsTvServiceNotFoundError is suppressed)",
         "high",
         status="hardware-verified",
         note="All three TVs connect with all eight subscriptions (2026-10-17). The C7 and G1 answer 404 to one of "
@@ -196,8 +220,8 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "medium",
         status="hardware-verified",
         note="Seen once on the C5, probably during a Wake-on-LAN (the log had no timestamps then). It reached "
-        "the supervisor as an unexpected exception and cost a 10 s wait; compat.HANDSHAKE_CLOSED now makes it an "
-        "ordinary failed attempt, retried at the wake's 1 s pace.",
+        "the supervisor as an unexpected exception and cost a 10 s wait. Since aiowebostv 2.0 it is a "
+        "WebOsTvConnectionError like any failed attempt, retried at the wake's 1 s pace.",
     ),
     # --- power --------------------------------------------------------------------------
     Assumption(

@@ -1,4 +1,4 @@
-"""compat.py: the two aiowebostv overrides, and the library internals they rely on.
+"""compat.py: what it overrides in aiowebostv, and the library internals it relies on.
 
 The contract tests fail when an aiowebostv release moves what compat.py
 overrides, so the version pin can only move once this file says it's safe.
@@ -11,13 +11,19 @@ import inspect
 import time
 from importlib.metadata import version
 
+import aiohttp
 import pytest
 from aiowebostv import WebOsClient, WebOsTvPairError
 from aiowebostv import webos_client as wc
-from aiowebostv.exceptions import WebOsTvCommandError
+from aiowebostv.exceptions import (
+    WebOsTvCommandError,
+    WebOsTvCommandTimeoutError,
+    WebOsTvConnectionError,
+    WebOsTvResponseTypeError,
+)
 
 from webos_mcp.compat import (
-    HANDSHAKE_CLOSED,
+    NO_ANSWER,
     CompatClient,
     ConnectionLost,
     KeyNotAccepted,
@@ -26,6 +32,7 @@ from webos_mcp.compat import (
     WrongCertificate,
     WrongDevice,
     ask,
+    describe,
 )
 from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, NOT_FOUND, Faults
 
@@ -39,7 +46,7 @@ POINTER = "com.webos.service.networkinput/getPointerInputSocket"
 # --- the contract with aiowebostv's internals --------------------------------------------
 def test_version_is_inside_the_pin():
     major, minor = (int(x) for x in version("aiowebostv").split(".")[:2])
-    assert (major, minor) >= (0, 9) and (major, minor) < (0, 11)
+    assert (major, minor) == (2, 0)
 
 
 def test_connect_handler_still_calls_what_we_override():
@@ -61,18 +68,46 @@ def test_what_we_read_from_the_library_exists():
     client_src = inspect.getsource(WebOsClient)
     assert 'self.tv_info.hello = response["payload"]' in client_src  # hello lands before registration
     assert "await self.input_connection.send_str(message)" in inspect.getsource(WebOsClient.input_command)
-    assert "input_ws.close()" in inspect.getsource(WebOsClient._closeout_tasks)
+    # the stand-in for a refused pointer socket is closed like a real one: .closed, then await .close()
+    assert "self._close_websockets(main_ws, input_ws)" in inspect.getsource(WebOsClient._closeout_tasks)
+    close_src = inspect.getsource(WebOsClient._close_websockets)
+    assert "web_socket.closed" in close_src and "web_socket.close()" in close_src
+    assert list(inspect.signature(WebOsClient._receive_handshake_msg).parameters) == ["self", "ws"]
 
 
-async def test_a_close_before_the_hello_raises_handshake_closed(tvs):
-    # ASSUMPTION W-HELLO-1008: aiowebostv doesn't handle a close frame while waiting for the hello, so aiohttp's
-    # WSMessageTypeError (a TypeError) comes out of connect(). If a release handles it, this fails: revisit.
+async def test_the_manifest_we_send_is_unsigned():
+    # ASSUMPTION W-SIGNED-403, W-MANIFEST. The library's own default is the signed one.
+    def manifest(client: WebOsClient) -> dict:
+        return client.registration_msg()["payload"]["manifest"]
+
+    ours, theirs = manifest(CompatClient("192.0.2.1", "k" * 32)), manifest(WebOsClient("192.0.2.1", "k" * 32))
+    assert "signatures" not in ours and "signed" not in ours
+    assert "signatures" in theirs and "signed" in theirs
+    # what aiowebostv 0.10.0 sent, and the TVs were paired with: every permission, in the outer list
+    assert ours["permissions"] == sorted({*theirs["permissions"], *theirs["signed"]["permissions"]})
+    assert len(ours["permissions"]) == 37
+
+
+async def test_every_registration_is_unsigned_even_after_a_refusal(tvs):
+    # the library turns signed_manifest back on when the unsigned one is refused as well; ours never does
+    tv = await tvs("c5-webos26", faults=Faults(reject_registration=BLACKLISTED))
+    client = CompatClient(tv.host, "k" * 32)
+    for _ in range(2):
+        with pytest.raises(PairingRefused):
+            await client.connect()
+        await client.disconnect()
+    assert tv.events("register") == [("register", {"signed": False, "with_key": True})] * 2
+
+
+async def test_a_close_before_the_hello_is_a_connection_error(tvs):
+    # ASSUMPTION W-HELLO-1008. No __cause__, which is how describe() knows the library itself raised it.
     tv = await tvs("c5-webos25", faults=Faults(close_before_hello=1))
     tv.pair_with("k" * 32)
     client = CompatClient(tv.host, "k" * 32)
     try:
-        with pytest.raises(HANDSHAKE_CLOSED):
+        with pytest.raises(WebOsTvConnectionError, match="closed during handshake") as exc:
             await client.connect()
+        assert exc.value.__cause__ is None and "still starting" in describe(exc.value)
         assert tv.events("closed-at-hello") == [("closed-at-hello",)]
     finally:
         await client.disconnect()
@@ -141,8 +176,38 @@ async def test_a_stale_key_fails_fast_and_closes_the_dialog(tvs):
     assert tv.events("prompt") == [("prompt",)] and tv.events("prompt-dismissed") == [("prompt-dismissed",)]
 
 
+async def test_a_connection_closed_with_the_dialog_up_is_a_refused_key_too(tvs, monkeypatch):
+    # ASSUMPTION W-STALE-KEY: read as an ordinary failed attempt it would be retried, and show the dialog again
+    tv = await tvs("g1")
+    register = tv._register
+
+    async def prompt_then_close(ws, uid, payload):
+        tv.pairing = "ignore"
+        await register(ws, uid, payload)
+        await ws.close()
+        return False
+
+    monkeypatch.setattr(tv, "_register", prompt_then_close)
+    with pytest.raises(KeyNotAccepted):
+        await CompatClient(tv.host, "0" * 32, prompt_grace=5.0).connect()
+    with pytest.raises(WebOsTvConnectionError):  # while pairing there is no key to call refused
+        await CompatClient(tv.host, None, pair_timeout=5.0).connect()
+
+
+async def test_a_close_during_registration_is_a_connection_error(tvs, monkeypatch):
+    tv = await tvs("g1")
+
+    async def close(ws, uid, payload):
+        await ws.close()
+        return False
+
+    monkeypatch.setattr(tv, "_register", close)
+    with pytest.raises(WebOsTvConnectionError):
+        await CompatClient(tv.host, "k" * 32).connect()
+
+
 async def test_the_tvs_own_reason_is_kept(tvs):
-    # aiowebostv would say "Client key not set, pairing failed." (ASSUMPTION W-SIGNED-403)
+    # ASSUMPTION W-SIGNED-403: and told apart from a dialog that someone declined
     tv = await tvs("c5-webos26", faults=Faults(reject_registration=BLACKLISTED))
     with pytest.raises(PairingRefused, match="blacklisted certificate detected"):
         await CompatClient(tv.host, None, pair_timeout=5).connect()
@@ -190,11 +255,50 @@ async def test_a_refused_pointer_socket_only_costs_buttons(tvs):
 
 async def test_other_errors_on_the_pointer_socket_still_fail(tvs):
     tv = await tvs("g1", faults=Faults(deny={POINTER: "500 Application error"}))
-    with pytest.raises(WebOsTvCommandError):
+    with pytest.raises(WebOsTvConnectionError) as exc:
         await CompatClient(tv.host, None, pair_timeout=5).connect()
+    assert isinstance(exc.value.__cause__, WebOsTvResponseTypeError)
+    assert describe(exc.value) == "the TV refused a request while connecting (500 Application error)"
 
 
-# --- ask(): what a failed request means (item 4 in compat.py) --------------------------------
+# --- describe(): our words, never the library's ----------------------------------------------
+def caused(cause: BaseException | None) -> WebOsTvConnectionError:
+    exc = WebOsTvConnectionError("Failed to connect to wss://192.0.2.7:3001: SomeError('192.0.2.7')")
+    exc.__cause__ = cause
+    return exc
+
+
+@pytest.mark.parametrize(
+    ("cause", "says"),
+    [
+        (TimeoutError(), NO_ANSWER),
+        (WebOsTvCommandTimeoutError("Response timed out for x with uid 1"), NO_ANSWER),
+        (ConnectionRefusedError("192.0.2.7"), "connection refused"),
+        (aiohttp.ServerDisconnectedError("192.0.2.7"), "closed the connection"),
+        (ConnectionResetError("192.0.2.7"), "closed the connection"),
+        (WebOsTvCommandError("Connection closed"), "while connecting"),
+        (WebOsTvResponseTypeError({"error": "500 no\nway" + "x" * 200}), "500 noway"),
+        (ValueError("192.0.2.7"), "the connection failed (ValueError)"),
+        (None, "still starting"),
+    ],
+)
+def test_describe_never_quotes_the_library(cause, says):
+    text = describe(caused(cause))
+    assert says in text and "192.0.2.7" not in text and "\n" not in text and len(text) < 150
+
+
+async def test_describe_a_port_nobody_listens_on():
+    with pytest.raises(WebOsTvConnectionError, match="127.0.0.9") as exc:  # the library names the address
+        await CompatClient("127.0.0.9", "k" * 32).connect()
+    assert describe(exc.value) == "connection refused (off, or the control ports are closed)"
+
+
+def test_describe_leaves_a_commands_answer_alone():
+    assert describe(WebOsTvCommandError("no such app")) == "no such app"
+    assert describe(KeyNotAccepted("ours")) == "ours"
+
+
+# --- ask(): what a failed request means (item 5 in compat.py) --------------------------------
 @pytest.fixture
 async def connected_g1(tvs):
     tv = await tvs("g1")
@@ -234,6 +338,19 @@ async def test_ask_a_connection_that_drops_is_not_a_refusal(connected_g1):
         await waiting
     with pytest.raises(ConnectionLost):  # and once it is gone
         await ask(client, VOLUME, None, 5.0)
+
+
+async def test_ask_a_send_on_a_closing_socket_is_not_a_refusal(connected_g1, monkeypatch):
+    # The library raises the same class as for a refusal here, and client.connection can still be set
+    _, client = connected_g1
+
+    async def closing(message):
+        raise aiohttp.ClientConnectionResetError("Cannot write to closing transport")
+
+    monkeypatch.setattr(client.connection, "send_json", closing)
+    with pytest.raises(ConnectionLost):
+        await ask(client, VOLUME, None, 5.0)
+    assert client.connection is not None
 
 
 async def test_ask_can_still_be_cancelled(connected_g1):

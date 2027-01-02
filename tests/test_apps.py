@@ -145,4 +145,5 @@ async def test_unreachable_tv(home, tvs, capsys):
     register(tv)
     await tv.unplug()
     assert await cli._cmd_apps(args(timeout=2.0)) == 1
-    assert "couldn't read its apps" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "couldn't read its apps (connection refused" in err and tv.host not in err

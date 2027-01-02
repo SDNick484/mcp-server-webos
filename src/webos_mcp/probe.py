@@ -57,8 +57,11 @@ async def hello(host: str, port: int, timeout: float = 3.0) -> Hello:
 
 
 async def any_hello(host: str, timeout: float = 3.0) -> Hello | None:
-    """Try 3000, then 3001 (unlike aiowebostv, also after a timeout). None if neither answers."""
-    for port in (PLAIN, TLS):
+    """Try 3001, then 3000, the order aiowebostv connects in (W-PORTS). None if neither answers.
+
+    The order matters for a TV with both ports open: only 3001 shows the certificate that `pair`
+    saves and that rediscovery compares (ASSUMPTION W-TLS-CERT)."""
+    for port in (TLS, PLAIN):
         try:
             return await hello(host, port, timeout)
         except (OSError, TimeoutError, ValueError, aiohttp.ClientError):

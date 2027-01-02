@@ -17,10 +17,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError
-
 from . import __version__, keystore, probe, remote
-from .compat import CompatClient, PairingRefused
+from .compat import CONNECT_ERRORS, CompatClient, PairingRefused, WrongCertificate, describe
 from .config import config_dir, ensure_private_dir, is_local_ipv4, load_settings, normalize_mac, save_config, upsert_tv
 from .redact import setup_logging
 
@@ -86,14 +84,25 @@ async def _cmd_pair(args: argparse.Namespace) -> int:
         return 1
     print(f"Found a webOS {hello.platform or '?'} TV on port {hello.port}.")
     print(f"Accept the pairing request on the TV with its remote (waiting up to {args.timeout:.0f} s)...", flush=True)
-    client = CompatClient(host, None, expected_uuid=hello.uuid, pair_timeout=args.timeout)
+    # expected_cert: the session must be on TLS if the hello was. Otherwise a slow port 3001 would pair over plain
+    # port 3000: a new key in the clear, and no certificate saved (or the saved one dropped).
+    client = CompatClient(
+        host, None, expected_uuid=hello.uuid, expected_cert=hello.cert_sha256, pair_timeout=args.timeout
+    )
     try:
         await client.connect()
     except PairingRefused as exc:
         print(f"The TV refused the registration before showing a dialog: {exc}", file=sys.stderr)
         return 1
-    except (WebOsTvPairError, WebOsTvCommandError, TimeoutError, OSError) as exc:
-        print(f"Pairing didn't complete: {str(exc) or type(exc).__name__}", file=sys.stderr)
+    except WrongCertificate:
+        print(
+            f"Pairing didn't start: {host} answered over TLS with one certificate, and then with another or without "
+            "TLS. Nothing was sent. Try again; the TV may have been slow to answer.",
+            file=sys.stderr,
+        )
+        return 1
+    except CONNECT_ERRORS as exc:
+        print(f"Pairing didn't complete: {describe(exc)}", file=sys.stderr)
         return 1
     try:
         key = client.client_key
@@ -102,6 +111,7 @@ async def _cmd_pair(args: argparse.Namespace) -> int:
             [m for m in (normalize_mac(x) for x in args.mac) if m] if args.mac else macs_from(client.tv_info.connection)
         )
         cert = client.cert_sha256()
+        port = client.port()
     finally:
         await client.disconnect()
     assert key is not None
@@ -122,7 +132,9 @@ async def _cmd_pair(args: argparse.Namespace) -> int:
         match_uuid=hello.uuid,
     )
     keystore.put(hello.uuid, key)  # last: a running server re-reads both files when keys.json changes
-    print(f"Paired {name}: {model or 'model unknown'}, webOS {hello.platform or '?'}.")
+    print(f"Paired {name}: {model or 'model unknown'}, webOS {hello.platform or '?'}, on port {port}.")
+    if cert:  # ASSUMPTION W-TLS-CERT
+        print("Its TLS certificate is saved: from now on the key only goes to a device that shows it.")
     if macs:
         print(f"Wake-on-LAN will use {', '.join(macs)}.")
     else:
@@ -184,7 +196,7 @@ async def _cmd_apps(args: argparse.Namespace) -> int:
         try:
             found[tv.name] = await apps.fetch(tv, args.timeout)
         except apps.FETCH_ERRORS as exc:
-            print(f"{tv.name}: couldn't read its apps ({str(exc) or type(exc).__name__}). Is it on?", file=sys.stderr)
+            print(f"{tv.name}: couldn't read its apps ({describe(exc)}). Is it on?", file=sys.stderr)
             status = 1
     if not found:
         return 1
@@ -252,8 +264,11 @@ async def _cmd_capture(args: argparse.Namespace) -> int:
         return 1
     try:
         path = await capture(tv, args.profile, Path(args.out))
-    except (WebOsTvPairError, WebOsTvCommandError, TimeoutError, OSError) as exc:
-        print(f"Couldn't capture {tv.name}: {str(exc) or type(exc).__name__}", file=sys.stderr)
+    except CONNECT_ERRORS as exc:
+        print(f"Couldn't capture {tv.name}: {describe(exc)}", file=sys.stderr)
+        return 1
+    except OSError as exc:  # compat.ConnectionLost partway, or the file couldn't be written
+        print(f"Couldn't capture {tv.name}: {exc}", file=sys.stderr)
         return 1
     print(f"Wrote {path} (redacted). Copy it into src/webos_mcp/sim/fixtures/ to make it a contract test.")
     return 0

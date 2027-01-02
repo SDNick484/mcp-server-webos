@@ -7,8 +7,10 @@ the same kind of answer (a response or an error), and every field the
 simulator puts in a response must be in the TV's too, with the same JSON
 type: the simulator may know less than the TV, but it may not claim what the
 TV doesn't do. A request that sent a payload is replayed with it, and the
-fields inside a reply's "settings" are compared the same way. The session must also end
-up on the same port (3000 or 3001).
+fields inside a reply's "settings" are compared the same way. The port the TV's
+session was on (3000 or 3001) must be one the profile answers on; it need not be the one our
+session uses, because that order is the library's (aiowebostv 0.10.0, which made the first
+captures, tried 3000 first; 2.x tries 3001 first).
 Until there are captures, this skips, saying so.
 """
 
@@ -71,15 +73,15 @@ async def test_simulator_matches_capture(tvs, fixture):
     await client.connect()
     try:
         ours = await exchanges(client, tuple((e["uri"], e.get("request")) for e in captured["exchanges"]))
-        port = client.port()
     finally:
         await client.disconnect()
     # Every difference at once, not just the first: each capture is a trip to a real TV, so one run
     # should say everything the simulator gets wrong about it.
     problems: list[str] = []
-    # Which port aiowebostv settles on says which ports the TV answers (ASSUMPTION W-PORTS)
-    if captured.get("port") is not None and captured["port"] != port:
-        problems.append(f"port: the TV's session was on {captured['port']}, the simulator's on {port}")
+    # A session on a port says the TV answers there (ASSUMPTION W-PORTS)
+    answers = {port for port, up in ((3000, tv.profile.port3000 == "ws"), (3001, tv.profile.wss)) if up}
+    if captured.get("port") is not None and captured["port"] not in answers:
+        problems.append(f"port: the TV's session was on {captured['port']}, the simulator answers on {answers}")
     problems += differences(captured["exchanges"], ours)
     assert not problems, f"{fixture.name}: {len(problems)} difference(s)\n  " + "\n  ".join(problems)
 

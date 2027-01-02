@@ -11,8 +11,9 @@ import pytest
 from webos_mcp import cli, keystore, picture
 from webos_mcp.config import load_settings
 from webos_mcp.doctor import STEP, render, run_doctor, to_json
+from webos_mcp.sim.fake_tv import Faults
 
-from .conftest import KEY, register
+from .conftest import KEY, fingerprint, register
 
 pytestmark = pytest.mark.anyio
 
@@ -35,12 +36,41 @@ async def test_pair(home, tvs, capsys):
         "OLED77G1PUA",
     )
     assert saved.macs == (tv.profile.wifi_mac, tv.profile.wired_mac)  # the G1 is on Wi-Fi
-    # The G1 talks plain ws on 3000 (W-PORTS), so there is no TLS certificate to remember
-    assert set(saved.aliases) == {"G1", "OLED77G1PUA"} and saved.cert_sha256 is None
+    # The G1 has both ports open and the session is on 3001 (W-PORTS), so its certificate is remembered
+    assert set(saved.aliases) == {"G1", "OLED77G1PUA"} and saved.cert_sha256 == fingerprint(tv)
     assert keystore.get(tv.profile.uuid) in tv.keys
     assert stat.S_IMODE(keystore.path().stat().st_mode) == 0o600
     out = capsys.readouterr().out
     assert "Accept the pairing request on the TV" in out and keystore.get(tv.profile.uuid) not in out
+    assert "TV on port 3001." in out and "webOS 6.5.3, on port 3001." in out and "certificate is saved" in out
+
+
+async def test_pair_on_a_tv_with_only_the_plain_port(home, tvs, capsys):
+    # ASSUMPTION W-PORTS
+    tv = await tvs("c7", accept_after=0.05)
+    assert await cli._cmd_pair(pair_args(tv.host, name="Bedroom")) == 0
+    (saved,) = load_settings().tvs
+    out = capsys.readouterr().out
+    assert saved.cert_sha256 is None and "TV on port 3000." in out and "certificate" not in out
+
+
+async def test_pair_never_drops_from_tls_to_the_plain_port(home, tvs, capsys, monkeypatch):
+    # The hello came over TLS, and then port 3001 went quiet: pairing on 3000 would send the new key in the
+    # clear and replace the saved certificate with none
+    tv = await tvs("g1")
+    register(tv, cert_sha256=fingerprint(tv))
+    hello = await cli.probe.any_hello(tv.host)
+    await tv._network_down()
+    tv.faults.silent_3001 = True
+    await tv._network_up()
+
+    async def earlier(host, timeout=3.0):
+        return hello
+
+    monkeypatch.setattr(cli.probe, "any_hello", earlier)
+    assert await cli._cmd_pair(pair_args(tv.host)) == 1
+    assert "Pairing didn't start" in capsys.readouterr().err and tv.events("register") == []
+    assert load_settings().tv("Family Room").cert_sha256 == hello.cert_sha256
 
 
 async def test_pair_saves_the_tls_fingerprint(home, tvs):
@@ -111,6 +141,40 @@ async def test_doctor_all_good(home, tvs):
     assert json.loads(to_json(report))["ok"] is True
     # read-only: nothing that changes the TV
     assert not [u for u in tv.requests if u.startswith(("audio/set", "system/turn", "system.launcher", "tv/switch"))]
+
+
+async def test_doctor_tls_without_a_saved_certificate(home, tvs):
+    # ASSUMPTION W-TLS-UNPINNED: the G1, paired while aiowebostv still used port 3000
+    tv = await tvs("g1")
+    register(tv)
+
+    async def session():
+        report = await doctor()
+        assert report.ok  # not a fault: no worse than port 3000 was
+        return next(c for c in report.tvs[0].checks if c.layer == "session")
+
+    check = await session()
+    assert "on port 3001" in check.detail and "without a saved certificate" in check.detail
+    assert f"pair --host {tv.host}" in check.hint and load_settings().tv("Family Room").cert_sha256 is None
+    register(tv, cert_sha256=fingerprint(tv))  # what `pair` saves
+    check = await session()
+    assert "certificate" not in check.detail and check.hint == ""
+
+
+async def test_doctor_plain_port_says_nothing_about_certificates(home, tvs):
+    tv = await tvs("c7", faults=Faults(silent_3001=True))  # ASSUMPTION W-WSS-ATTEMPT: and it still has time
+    register(tv)
+    report = await doctor()
+    check = next(c for c in report.tvs[0].checks if c.layer == "session")
+    assert report.ok and "on port 3000" in check.detail and "certificate" not in check.detail
+
+
+async def test_doctor_no_session_in_our_words(home, tvs):
+    tv = await tvs("c5-webos25", faults=Faults(deny={"audio/getStatus": "500 Application error"}))
+    register(tv)
+    report = await doctor()
+    check = next(c for c in report.tvs[0].checks if c.layer == "session")
+    assert check.detail == "no session: the TV refused a request while connecting (500 Application error)"
 
 
 async def test_doctor_not_paired(home, tvs):
