@@ -32,12 +32,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-import aiohttp
 from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError
 
 from . import keystore
 from .client import clean
-from .compat import CompatClient
+from .compat import CONNECT_ERRORS, CompatClient
 from .config import Settings, TvSettings, _read_json, config_dir, name_key, save_config
 
 Group = Literal["allowed", "excluded", "system", "other"]
@@ -196,4 +195,4 @@ def to_json(listing: list[InstalledApp]) -> str:
     )
 
 
-FETCH_ERRORS = (WebOsTvPairError, WebOsTvCommandError, TimeoutError, OSError, aiohttp.ClientError)
+FETCH_ERRORS: tuple[type[Exception], ...] = (*CONNECT_ERRORS, WebOsTvCommandError)

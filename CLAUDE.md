@@ -19,8 +19,10 @@ Targets: the owner's 2017 C7 (webOS 3.5, Bedroom), 2021 G1 (webOS 6.0, Family Ro
   and the keys left out; loading never raises (problems go to `Settings.problems`)
 - `src/webos_mcp/keystore.py`: client keys in `keys.json` by deviceUUID, 0600; never in config.json
 - `src/webos_mcp/tvs.py`: which TV a call means (never guess; `all` only for power off)
-- `src/webos_mcp/compat.py`: **every** dependency on aiowebostv internals (`_check_registration`,
-  `_create_input_ws`, and `ask`, which tells a refusal from silence from a lost connection),
+- `src/webos_mcp/compat.py`: **every** dependency on aiowebostv internals (overrides of
+  `_check_registration` and `_create_input_ws`, a call to `_receive_handshake_msg`, and the unsigned manifest),
+  plus `ask`, which tells a refusal from silence from a lost connection, and `describe`, our words for a
+  failed connect (the library's text has the TV's address in it: never pass it on);
   guarded by `tests/test_compat.py`; why is in its docstring
 - `src/webos_mcp/client.py`: `TvClient`, one supervised connection per TV, the pushed-state cache,
   capabilities, rediscovery, and every action (`_call` asserts dry run is off)
@@ -72,7 +74,8 @@ Targets: the owner's 2017 C7 (webOS 3.5, Bedroom), 2021 G1 (webOS 6.0, Family Ro
   key is only ever sent after the hello shows the paired deviceUUID; rediscovery adopts an address
   only on a deviceUUID match; a source name matching an app and an input is refused.
 - **Never loop the pairing dialog.** A stale key means needs_pairing and no more attempts until
-  keys.json changes.
+  keys.json changes, also when a timeout or a cancelled call ends the attempt (`CompatClient.prompt_open`).
+- **Never send a signed manifest** (`signed_manifest` stays False), and never adopt a TLS certificate outside `pair`.
 - **The receiver owns volume** when the sound output is external; keep that refusal.
 - **Screen off sends standbyMode "active" only** ("passive" needs the TV unplugged to undo).
 - Raise `WebOsError` (a `ToolError`) for anything the model or user can act on. Other exceptions

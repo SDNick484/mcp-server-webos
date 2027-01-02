@@ -77,6 +77,7 @@ class Faults:
     garble_next: bool = False  # send one frame that isn't JSON, once
     prompt_then_registered: bool = False  # a known key still gets PROMPT, then "registered" at once
     reject_registration: str | None = None  # answer every registration with this error, before any dialog
+    silent_3001: bool = False  # port 3001 accepts a connection and says nothing, not even TLS (W-WSS-ATTEMPT)
     close_before_hello: int = 0  # close this many connections with code 1008 at the hello (W-HELLO-1008)
 
 
@@ -152,7 +153,7 @@ class FakeTv:
         self._sockets: set[web.WebSocketResponse] = set()
         self._raw_writers: set[asyncio.StreamWriter] = set()
         self._runner: web.AppRunner | None = None
-        self._raw: asyncio.Server | None = None
+        self._raw: list[asyncio.Server] = []
         self._udp: asyncio.DatagramTransport | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
         self._requests = 0
@@ -242,8 +243,10 @@ class FakeTv:
         if p.port3000 == "ws":
             await web.TCPSite(self._runner, self.host, self.ws_port, reuse_address=True).start()
         elif p.port3000 in ("accept_close", "blackhole"):
-            self._raw = await asyncio.start_server(self._raw_3000, self.host, self.ws_port, reuse_address=True)
-        if p.wss:
+            self._raw.append(await asyncio.start_server(self._raw_3000, self.host, self.ws_port, reuse_address=True))
+        if self.faults.silent_3001:
+            self._raw.append(await asyncio.start_server(self._raw_3001, self.host, self.wss_port, reuse_address=True))
+        elif p.wss:
             await web.TCPSite(
                 self._runner, self.host, self.wss_port, ssl_context=self._tls(), reuse_address=True
             ).start()
@@ -260,11 +263,11 @@ class FakeTv:
         for writer in list(self._raw_writers):
             writer.close()
         self._raw_writers.clear()
-        if self._raw is not None:
-            self._raw.close()
+        for server in self._raw:
+            server.close()
             with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._raw.wait_closed(), 1.0)
-            self._raw = None
+                await asyncio.wait_for(server.wait_closed(), 1.0)
+        self._raw.clear()
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
@@ -287,7 +290,15 @@ class FakeTv:
         if self.profile.port3000 == "accept_close":
             writer.close()
             return
-        self._raw_writers.add(writer)  # blackhole: accept, then say nothing
+        await self._say_nothing(reader, writer)
+
+    async def _raw_3001(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Port 3001 open but unanswered (Faults.silent_3001)."""
+        self.journal.append(("connect", 3001, "silent"))
+        await self._say_nothing(reader, writer)
+
+    async def _say_nothing(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._raw_writers.add(writer)
         with contextlib.suppress(Exception):
             await reader.read()
 

@@ -9,10 +9,10 @@ this class does about it:
 
   - The TV is off. Its WebSocket is gone (unless it is in a networked standby,
     ASSUMPTION W-STANDBY-SOCKET), so the supervisor tries again every ~10 s,
-    with jitter. A try against a TV that is off is one TCP SYN that times out
-    after 2 s: cheap, and it means a TV turned on by a remote shows up here
-    within ~10 s. After a drop it retries at 1, 2, 4 and 8 s first, and right
-    after set_power on it tries every second.
+    with jitter. A try against a TV that is off is a TCP SYN to port 3001 and
+    one to 3000, each timing out after 2 s: cheap, and it means a TV turned on by
+    a remote shows up here within ~15 s. After a drop it retries at 1, 2, 4 and
+    8 s first, and right after set_power on it waits a second between tries.
   - While it is down, get_status shows the last values, marked stale with
     as_of, plus why (error). A get_status on a stale TV first makes one
     connect attempt of at most 3 s (unless one was made in the last 5 s), so
@@ -50,13 +50,17 @@ from urllib.parse import quote
 
 import aiohttp
 from aiowebostv import endpoints as ep
-from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError, WebOsTvServiceNotFoundError
+from aiowebostv.exceptions import (
+    WebOsTvCommandError,
+    WebOsTvConnectionError,
+    WebOsTvPairError,
+    WebOsTvServiceNotFoundError,
+)
 from aiowebostv.models import WebOsTvState
 from typing_extensions import TypedDict
 
 from . import config, discovery, keystore, picture, probe, wol
 from .compat import (
-    HANDSHAKE_CLOSED,
     CompatClient,
     KeyNotAccepted,
     PairingRefused,
@@ -64,6 +68,7 @@ from .compat import (
     WrongCertificate,
     WrongDevice,
     ask,
+    describe,
 )
 from .config import Settings, TvSettings, name_key
 from .errors import Unreachable, WebOsError
@@ -103,7 +108,9 @@ IME_KEYBOARD = "com.webos.service.ime/registerRemoteKeyboard"  # aiowebostv has 
 IME_INSERT = ep.INSERT_TEXT
 IME_DELETE = ep.SEND_DELETE
 IME_ENTER = ep.SEND_ENTER
-DISCONNECT_TIMEOUT = 3.0  # s: aiowebostv awaits the WebSocket close, bounded only by aiohttp's 10 s
+# s: aiowebostv bounds its own close, at 1 s for the WebSockets and 5 s for the rest. This is shorter than the two
+# together; what is left of the close goes on in the background (disconnect()'s docstring says so).
+DISCONNECT_TIMEOUT = 3.0
 MAX_TEXT = 200  # a search box, a name, a code: not a document
 MAX_DELETE = 100
 MAX_QUERY = 100
@@ -276,8 +283,12 @@ class TvClient:
     jitter = 2.0
     drop_retries = (1.0, 2.0, 4.0, 8.0)  # right after a connection drops
     fast_poll = 1.0  # after set_power on
-    connect_timeout = 25.0  # one whole attempt, a backstop over aiowebostv's own timeouts
-    refresh_timeout = 3.0  # get_status's own attempt on a stale TV
+    # One whole attempt, a backstop over aiowebostv's own timeouts: 2 s for port 3001 and 2 s for 3000 leave
+    # 21 s for the handshake, whose slowest step is 10 s.
+    connect_timeout = 25.0
+    # get_status's own attempt on a stale TV. Enough unless port 3001 is there but silent, which takes 2 s of it
+    # (ASSUMPTION W-WSS-ATTEMPT); the supervisor's next attempt has the time.
+    refresh_timeout = 3.0
     refresh_min_age = 5.0
     watch_interval = 5.0  # how often a TV waiting for pairing checks keys.json
     rediscover_after = 60.0
@@ -427,7 +438,7 @@ class TvClient:
             except KeyNotAccepted:
                 # ASSUMPTION W-STALE-KEY: retrying would show the dialog again and again
                 await self._discard(client)
-                self._pairing_lost("the TV no longer accepts the stored key (reset, or a firmware update?)")
+                self._key_refused()
                 return False
             except PairingRefused as exc:
                 await self._discard(client)
@@ -451,15 +462,22 @@ class TvClient:
                 await self._discard(client)
                 self._pairing_lost(str(exc) or "pairing failed")
                 return False
-            except (TimeoutError, OSError, aiohttp.ClientError, WebOsTvCommandError) as exc:
+            except (TimeoutError, WebOsTvConnectionError) as exc:
+                # Includes a close before the hello (ASSUMPTION W-HELLO-1008): still starting, e.g. waking; the
+                # next attempt usually works
                 await self._discard(client)
-                self._set_reachable(False, _describe(exc))
+                if client.prompt_open:  # our own timeout ended it with the dialog up: that was KeyNotAccepted
+                    self._key_refused()
+                else:
+                    self._set_reachable(False, describe(exc))
                 return False
-            except HANDSHAKE_CLOSED:
-                # ASSUMPTION W-HELLO-1008: still starting (e.g. waking); the next attempt usually works
+            except asyncio.CancelledError:
+                # A tool call that was cancelled, or shutdown. The library's attempt goes on without its caller
+                # and would stay connected, or show the pairing dialog, with nobody owning it: end it here.
+                if client.prompt_open:
+                    self._key_refused()
                 await self._discard(client)
-                self._set_reachable(False, "the TV closed the connection before answering (still starting?)")
-                return False
+                raise
             finally:
                 self._pending = None
             self.client = client
@@ -480,6 +498,9 @@ class TvClient:
         client, self.client = self.client, None
         if client is not None:
             await self._discard(client)
+
+    def _key_refused(self) -> None:
+        self._pairing_lost("the TV no longer accepts the stored key (reset, or a firmware update?)")
 
     def _pairing_lost(self, why: str) -> None:
         self.needs_pairing = True
@@ -774,7 +795,7 @@ class TvClient:
         except WebOsTvServiceNotFoundError:
             raise
         except (WebOsTvCommandError, OSError, aiohttp.ClientError) as exc:
-            raise WebOsError(f"{self.name} didn't accept that: {_describe(exc)}") from exc
+            raise WebOsError(f"{self.name} didn't accept that: {describe(exc)}") from exc
 
     async def power_on(self) -> Result:
         if self.reachable and self.power() in ("on", "screen_off"):
@@ -1209,11 +1230,3 @@ class TvClient:
 
 async def _screen_request(client: CompatClient, uri: str) -> Any:
     return await client.request(uri, dict(SCREEN_PAYLOAD))
-
-
-def _describe(exc: BaseException) -> str:
-    if isinstance(exc, TimeoutError):
-        return "no answer (off, asleep, or off the network)"
-    if isinstance(exc, aiohttp.ClientConnectorError | ConnectionRefusedError):
-        return "connection refused (off, or the control ports are closed)"
-    return str(exc) or type(exc).__name__

@@ -150,7 +150,7 @@ PROFILES: dict[str, Profile] = {
         wired_mac="a8:23:fe:00:21:01",
         wifi_mac="a8:23:fe:00:21:02",
         wired=False,
-        port3000="ws",  # 3000 and 3001 both open, session on 3000: the G1's doctor run, 2026-10-16 (W-PORTS)
+        port3000="ws",  # 3000 and 3001 both open: the G1's doctor run, 2026-10-16 (W-PORTS)
         wss=True,
         power_state=True,
         screen_off_uri=TVPOWER,
@@ -217,7 +217,7 @@ PROFILES: dict[str, Profile] = {
 # Where each simulated behavior comes from (shown by `simulate`, cited in tests).
 SOURCES: dict[str, str] = {
     "hello": "HA core #172703 debug log (a G5 on webOS 26); fields for webOS 3.5/6 GUESSED",
-    "registration": "aiowebostv 0.10.0 _check_registration; the 403 text from HA core #172703",
+    "registration": "aiowebostv 2.0.3 _check_registration; the 403 text from HA core #172703",
     "errors": "aiowebostv _parse_response ('404 no such service or method'); 401 texts from HA core #172703",
     "power states": "lgpowercontrol's virtual TV (observed on an OLED42C35LA); aiowebostv _is_tv_on",
     "wake time": "lgpowercontrol: ~4 s from Active Standby (shortened in tests)",

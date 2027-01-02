@@ -10,7 +10,8 @@ HARDWARE_VALIDATION.md step covers it (STEP below):
   hello    - the keyless hello answers: platform version, deviceUUID matches the paired TV
              (a different one means the address now belongs to another device), TLS fingerprint (W-TLS-CERT)
   session  - a session with the stored key: registration without a dialog, power state, sound output,
-             whether buttons are allowed, which read-only calls the TV permits (W-INPUT-SOCKET, W-SWINFO-401)
+             whether buttons are allowed, which read-only calls the TV permits (W-INPUT-SOCKET, W-SWINFO-401),
+             and whether it is on TLS with no certificate saved (W-TLS-UNPINNED)
   wol      - a MAC is saved, and which local address and broadcast the magic packet would use (W-WOL)
   ssdp     - (once) which webOS TVs answer SSDP, and whether each configured one does (W-SSDP)
 
@@ -32,11 +33,19 @@ from typing import Any
 
 import aiohttp
 from aiowebostv import endpoints as ep
-from aiowebostv.exceptions import WebOsTvCommandError, WebOsTvPairError
+from aiowebostv.exceptions import WebOsTvCommandError
 
 from . import keystore, probe, wol
 from .assumptions import ASSUMPTIONS, unverified
-from .compat import CompatClient, KeyNotAccepted, PairingRefused, WrongCertificate, WrongDevice
+from .compat import (
+    CONNECT_ERRORS,
+    CompatClient,
+    KeyNotAccepted,
+    PairingRefused,
+    WrongCertificate,
+    WrongDevice,
+    describe,
+)
 from .config import Settings, TvSettings, config_dir
 from .redact import redact
 from .registry import doctor_summary
@@ -135,7 +144,7 @@ async def _session(tv: TvSettings, timeout: float) -> Check:
     key = keystore.get(tv.uuid)
     client = CompatClient(tv.host, key, expected_uuid=tv.uuid, expected_cert=tv.cert_sha256, connect_timeout=timeout)
     try:
-        async with asyncio.timeout(4 * timeout):
+        async with asyncio.timeout(4 * timeout):  # up to 2 go to ports 3001 and 3000, the rest to the handshake
             await client.connect()
     except KeyNotAccepted:
         await client.disconnect()
@@ -159,9 +168,9 @@ async def _session(tv: TvSettings, timeout: float) -> Check:
     except WrongDevice as exc:
         await client.disconnect()
         return Check("session", False, str(exc), _hint("hello", "Re-pair with the TV's current address"))
-    except (WebOsTvPairError, WebOsTvCommandError, TimeoutError, OSError, aiohttp.ClientError) as exc:
+    except CONNECT_ERRORS as exc:
         await client.disconnect()
-        return Check("session", False, f"no session: {str(exc) or type(exc).__name__}", _hint("session", ""))
+        return Check("session", False, f"no session: {describe(exc)}", _hint("session", ""))
     try:
         state = client.tv_state
         power = (state.power_state or {}).get("state") or ("on (inferred)" if state.is_on else "standby (inferred)")
@@ -178,7 +187,15 @@ async def _session(tv: TvSettings, timeout: float) -> Check:
             f"{state.sound_output}; buttons {buttons}; allowed: {', '.join(allowed) or 'none'}"
             + (f"; refused: {', '.join(denied)}" if denied else "")
         )
-        return Check("session", True, detail)
+        hint = ""
+        if client.cert_sha256() and not tv.cert_sha256:  # ASSUMPTION W-TLS-UNPINNED
+            detail += "; on TLS without a saved certificate, so only the deviceUUID says this is the TV"
+            hint = _hint(
+                "session",
+                f"Optional: `mcp-server-webos pair --host {tv.host} --name '{tv.name}'` again saves the certificate, "
+                "and the key then only goes to a device that shows it",
+            )
+        return Check("session", True, detail, hint)
     finally:
         await client.disconnect()
 
