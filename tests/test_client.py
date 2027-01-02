@@ -140,7 +140,9 @@ async def test_power_off_standby_and_unchanged(home, tvs, running):
     tv = await tvs("g1")
     c = await connected(await running(register(tv)))
     result = await c.power_off()
-    assert result.outcome == "done" and tv.power == "Active Standby" and c.power() == "standby"
+    assert result.outcome == "done" and c.power() == "standby"
+    await wait_until(lambda: tv.power == "Active Standby" and c.cache.power["state"] == "Active Standby")
+    assert c.power() == "standby"
     assert (await c.power_off()).outcome == "unchanged"
     assert tv.requests.count("system/turnOff") == 1
 
@@ -149,7 +151,76 @@ async def test_power_off_when_the_socket_goes_away(home, tvs, running):
     tv = await tvs("c7")
     c = await connected(await running(register(tv)))
     assert (await c.power_off()).outcome == "done"
-    assert c.power() == "off"
+    await wait_until(lambda: c.power() == "off")
+    # webOS 3.5: it went without ever reporting anything but "Active"
+    assert {state for _, state in tv.events("power")} == {"Active"}
+
+
+async def _pushed(c: TvClient, tv, state: str, processing: str | None = None) -> None:
+    """The TV pushes a power state, and the client has it."""
+    await tv._set_power(state, processing=processing)
+    await wait_until(lambda: (c.cache.power.get("state"), c.cache.power.get("processing")) == (state, processing))
+
+
+@pytest.mark.parametrize("state", ["Active", "Screen Saver"])
+@pytest.mark.parametrize(
+    ("processing", "power"),
+    [
+        ("Request Power Off", "standby"),
+        ("Request Power Off Logo", "standby"),
+        ("Request Active Standby", "standby"),
+        ("Request Suspend", "standby"),
+        ("Prepare Suspend", "standby"),
+        ("Request Screen Saver", "on"),
+        ("Screen On", "on"),
+    ],
+)
+async def test_an_announced_shutdown_reads_as_standby(home, tvs, running, state, processing, power):
+    # ASSUMPTION W-SHUTDOWN-PROCESSING
+    tv = await tvs("g1")
+    c = await connected(await running(register(tv)))
+    await _pushed(c, tv, state, processing)
+    s = c.snapshot()
+    assert (s["power"], s["power_raw"]) == (power, state)
+
+
+async def test_an_aborted_shutdown_reads_as_on_again(home, tvs, running):
+    # ASSUMPTION W-SHUTDOWN-PROCESSING
+    tv = await tvs("g1")
+    c = await connected(await running(register(tv)))
+    await _pushed(c, tv, "Active", "Request Active Standby")
+    assert c.power() == "standby"
+    await _pushed(c, tv, "Active")
+    assert c.power() == "on"
+    assert (await c.power_on()).outcome == "unchanged"
+
+
+@pytest.mark.parametrize("profile", ["c7", "g1"])
+async def test_power_off_is_confirmed_by_the_announcement(home, tvs, running, profile):
+    # ASSUMPTION W-SHUTDOWN-PROCESSING, W-OFF-GUARD
+    tv = await tvs(profile, shutdown_seconds=60)  # still announcing when the test ends
+    c = await connected(await running(register(tv)))
+    result = await c.power_off()
+    assert result.outcome == "done" and not result.warnings and "is off" in result.detail
+    # Confirmed while the connection is up and the TV still says "Active"; nothing drops or sends again
+    assert c.reachable and c.client is not None and c.client.is_connected()
+    assert (tv.power, c.power()) == ("Active", "standby")
+    assert (await c.power_off()).outcome == "unchanged"
+    with pytest.raises(WebOsError, match="in standby"):
+        await c.send_key("HOME", 1)
+    assert tv.requests.count("system/turnOff") == 1 and not tv.events("wol") and not tv.events("button")
+
+
+async def test_power_on_during_a_shutdown_sends_a_wake(home, tvs, running):
+    # ASSUMPTION W-SHUTDOWN-PROCESSING, W-WOL: "already on" would be wrong for a TV that is going down. What a
+    # real TV does with a packet that arrives mid-shutdown isn't known, so the result must not claim it worked.
+    tv = await tvs("g1", shutdown_seconds=60)
+    c = await connected(await running(register(tv)))
+    await c.power_off()
+    c.wake_wait = 0.3
+    result = await c.power_on()
+    await wait_until(lambda: tv.events("wol"))
+    assert result.sent and result.warnings[0].startswith("unconfirmed") and c.reachable
 
 
 async def test_a_stale_key_never_loops_the_pairing_dialog(home, tvs, running):
@@ -630,7 +701,7 @@ def stub_client(stub: StubSsap, platform: str = "6.5.3", dry_run: bool = False) 
     c = fast(TvClient(TvSettings("Den", "192.168.1.9", uuid="u", platform=platform), settings))
     c.ime_wait = 0.2
     c.client, c.reachable = stub, True  # type: ignore[assignment]
-    c.cache.power = {"state": "Active"}
+    c.cache.power, c.cache.is_on = {"state": "Active"}, True
     c.cache.app_id = "youtube.leanback.v4"
     c.cache.apps = {"youtube.leanback.v4": {"id": "youtube.leanback.v4", "title": "YouTube"}}
     return c

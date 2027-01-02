@@ -246,6 +246,16 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "before it closed the connection). Suspend, Power Off and the waking 'Screen On' are not seen yet.",
     ),
     Assumption(
+        "W-SHUTDOWN-PROCESSING",
+        'A TV shutting down keeps reporting state "Active" and announces it in processing ("Request Power Off", '
+        '"Request Active Standby", "Request Suspend", "Prepare Suspend"); "Request Screen Saver" and "Screen On" '
+        "are not shutdowns. Newer TVs reach Active Standby or Suspend 0.1 to 4 s later; webOS 3.5 never leaves "
+        '"Active" before it drops off the network.',
+        "aiowebostv PR #833, released in 2.0.2, with logs from four Home Assistant core issues; aiowebostv 2.0.3 "
+        "_is_tv_on and POWER_OFF_PROCESSING",
+        "medium",
+    ),
+    Assumption(
         "W-C7-NO-POWERSTATE",
         "The C7 answers 404 to getPowerState; aiowebostv then treats the TV as on whenever an app is in front.",
         "aiowebostv 0.7.2 and 0.7.3 'power state for older webOS' fixes",

@@ -562,6 +562,7 @@ says which step confirms each.
 | `W-SUBSCRIBE` | high | hardware-verified |
 | `W-HELLO-1008` | medium | hardware-verified |
 | `W-POWER-STATES` | high | simulator-only |
+| `W-SHUTDOWN-PROCESSING` | medium | simulator-only |
 | `W-C7-NO-POWERSTATE` | low | hardware-contradicted |
 | `W-STANDBY-SOCKET` | low | simulator-only |
 | `W-OFF-GUARD` | low | simulator-only |

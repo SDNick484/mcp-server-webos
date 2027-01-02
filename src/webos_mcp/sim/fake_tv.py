@@ -53,6 +53,8 @@ SCREEN_OFF = "Screen Off"
 ACTIVE_STANDBY = "Active Standby"
 SUSPEND = "Suspend"
 OFF = "Off"  # not a TV string: the TV is off the network entirely
+# ASSUMPTION W-SHUTDOWN-PROCESSING: what "processing" says while "state" still says Active.
+SHUTDOWN_PROCESSING = ("Request Power Off", "Request Active Standby", "Request Suspend", "Prepare Suspend")
 
 IME_KEYBOARD = "com.webos.service.ime/registerRemoteKeyboard"
 NOT_FOUND = "404 no such service or method"
@@ -123,6 +125,7 @@ class FakeTv:
     host: str = "127.0.0.2"
     wol_port: int = 0  # 0: a free port
     wake_seconds: float = 0.2  # ~4 s on a real TV (W-WAKE-TIME); short so tests are quick
+    shutdown_seconds: float = 0.2  # announcing a shutdown: 0.1 to 4 s on newer TVs, about 6 s on webOS 3.5
     pairing: PairingMode = "accept"
     accept_after: float = 0.05
     faults: Faults = field(default_factory=Faults)
@@ -320,6 +323,10 @@ class FakeTv:
 
     async def _turn_off(self) -> None:
         await asyncio.sleep(0.05)  # the reply goes out first
+        for processing in SHUTDOWN_PROCESSING:
+            await self._set_power(ACTIVE, processing=processing)
+            await asyncio.sleep(self.shutdown_seconds / len(SHUTDOWN_PROCESSING))
+        # Without a standby socket the TV drops off having never left "Active", as webOS 3.5 does.
         if self.profile.standby_socket:
             await self._set_power(ACTIVE_STANDBY)
         else:
