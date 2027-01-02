@@ -217,6 +217,7 @@ class Status(TypedDict):
     muted: bool | None
     sound_output: str | None
     volume_owner: Literal["tv", "external", "unknown"]
+    volume_syncable: bool | None  # does a level set on the TV reach the sound device; None: it doesn't say
     capabilities: list[str]
     limitations: list[str]
     warnings: list[str]
@@ -258,6 +259,7 @@ class _Cache:
     volume: int | None = None
     muted: bool | None = None
     sound_output: str | None = None
+    volume_status: dict[str, Any] = dataclasses.field(default_factory=dict)  # never returned as it is
     apps: dict[str, Any] = dataclasses.field(default_factory=dict)
     inputs: dict[str, Any] = dataclasses.field(default_factory=dict)
     media: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -598,6 +600,7 @@ class TvClient:
             volume=state.volume,
             muted=state.muted,
             sound_output=state.sound_output,
+            volume_status=dict(state.volume_status or {}),
             apps=dict(state.apps or {}),
             inputs=dict(state.inputs or {}),
             media=list(state.media_state or []),
@@ -626,6 +629,17 @@ class TvClient:
         if out is None:
             return "unknown"
         return "external" if out.startswith(EXTERNAL_OUTPUTS) else "tv"
+
+    def volume_syncable(self) -> bool | None:
+        """What the TV says about passing a volume level on to the sound device (ASSUMPTION W-VOLUME-SYNCABLE).
+
+        Only a boolean from one of the two known keys comes out: the dictionary holds transport keys too on
+        old firmware. It informs get_status and decides nothing: volume_owner alone gates set_volume."""
+        for key in ("volumeSyncable", "supportvolume"):  # webOS 22 and later, then webOS 4.x
+            value = self.cache.volume_status.get(key)
+            if isinstance(value, bool):
+                return value
+        return None
 
     def _app_title(self, app_id: str | None) -> str | None:
         if not app_id:
@@ -699,9 +713,13 @@ class TvClient:
             limits.append(f"app_search: {search_limit}")
         owner = self.volume_owner()
         if owner == "external":
-            limits.append(
-                f"volume: belongs to the receiver (sound output {self.cache.sound_output}); use its own server"
-            )
+            limit = f"volume: belongs to the receiver (sound output {self.cache.sound_output}); use its own server"
+            if self.volume_syncable() is True:
+                limit += (
+                    '. The TV reports that this device follows its volume: to set it from here, set "volume_owner": '
+                    '"tv" for this TV in config.json'
+                )
+            limits.append(limit)
         elif owner == "unknown":  # e.g. a TV that has been off since the server started: _require_volume refuses
             limits.append("volume: not known yet where this TV's sound goes (it reports that once it answers)")
         else:
@@ -754,6 +772,7 @@ class TvClient:
             "muted": self.cache.muted,
             "sound_output": self.cache.sound_output,
             "volume_owner": self.volume_owner(),
+            "volume_syncable": self.volume_syncable(),
             "capabilities": caps,
             "limitations": limits,
             "warnings": warnings,

@@ -150,6 +150,11 @@ allow-list.
 - `max_volume` (0-100, default 40): `webos_set_volume` caps at it, per TV or for all.
 - `volume_owner`: `auto` (from the TV's sound output: external outputs mean the receiver owns
   volume), `tv` (always allow), or `external` (never).
+- `volume_syncable` in `webos_get_status` is what the TV says about passing a volume level on to the sound
+  device: `true`, `false`, or `null` where it doesn't say (W-VOLUME-SYNCABLE; per aiowebostv, webOS 22 and
+  later and webOS 4.x say, webOS 5 and 6 don't). It changes nothing by itself: with an external output, volume
+  is still refused. If it reads `true` for your soundbar, `"volume_owner": "tv"` is a reasonable choice for
+  that TV (its volume is then capped by `max_volume`, not by the receiver server's caps).
 - `apps`: extra apps for the allow-list, `name: app id` (ids from `webos_list_sources` or a capture).
 - `wol_broadcast` / `wol_port`: where magic packets go (default 255.255.255.255:9).
 - Hosts must be private IPv4 addresses. A name or alias that would mean two TVs is refused.
@@ -184,7 +189,7 @@ Fifteen, on purpose: every tool definition costs context in every client.
 | Tool | Does | Annotations |
 | --- | --- | --- |
 | `webos_list_tvs` | names and aliases `tv` accepts, model, platform | read-only |
-| `webos_get_status` | power, what is in front, input, now playing, volume, sound output, capabilities and limitations; all TVs when `tv` is omitted | read-only |
+| `webos_get_status` | power, what is in front, input, now playing, volume, sound output, whether the TV's volume reaches the sound device, capabilities and limitations; all TVs when `tv` is omitted | read-only |
 | `webos_get_picture` | picture mode, signal type (SDR, HDR, Dolby Vision) and the main picture settings; changes none | read-only |
 | `webos_set_power` | on (Wake-on-LAN, confirmed) or off (standby); `tv="all"` for off | idempotent |
 | `webos_set_screen` | blank the picture while sound plays, or bring it back | idempotent |
@@ -565,6 +570,7 @@ says which step confirms each.
 | `W-NOW-PLAYING` | medium | hardware-verified |
 | `W-SOUND-OUTPUT` | medium | hardware-verified |
 | `W-VOLUME-ARC` | medium | simulator-only |
+| `W-VOLUME-SYNCABLE` | low | simulator-only |
 | `W-APP-IDS` | low | simulator-only |
 | `W-SYSTEM-APP-IDS` | medium | simulator-only |
 | `W-INPUT-IDS` | medium | hardware-verified |

@@ -25,7 +25,7 @@ connector name (e.g. `webos`).
 | `webos_send_key(key, repeat, tv)` | navigate (UP/DOWN/LEFT/RIGHT/ENTER/BACK/HOME) | sent only; you can't see the screen |
 | `webos_media_control(action, tv)` | play/pause/stop/rewind/fast_forward | sent only |
 | `webos_set_screen(state, tv)` | picture off for music, keep sound | the power state changes |
-| `webos_set_volume` / `webos_set_mute` | only when volume_owner is "tv" | |
+| `webos_set_volume` / `webos_set_mute` | only when volume_owner is "tv" | get_status's volume_syncable is what the TV says; true doesn't lift the refusal |
 | `webos_insert_text(text, replace, tv)` | type into a focused **system** field (LG's search) instead of walking a keyboard with webos_send_key | refuses if no system field has focus; confirmed by length on the G1 and C5, unconfirmed on the C7 |
 | `webos_delete_text(count, tv)` / `webos_submit_text(tv)` | backspace / Enter in that field | same rule |
 | `webos_search_app(app="youtube", query, tv)` | "search YouTube for …" | YouTube in front; not on the C7 (webOS 3.9 ignores search links) |
