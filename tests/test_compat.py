@@ -19,6 +19,7 @@ from aiowebostv.exceptions import (
     WebOsTvCommandError,
     WebOsTvCommandTimeoutError,
     WebOsTvConnectionError,
+    WebOsTvRegistrationError,
     WebOsTvResponseTypeError,
 )
 
@@ -29,12 +30,13 @@ from webos_mcp.compat import (
     KeyNotAccepted,
     PairingRefused,
     Refused,
+    RegistrationRefused,
     WrongCertificate,
     WrongDevice,
     ask,
     describe,
 )
-from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, NOT_FOUND, Faults
+from webos_mcp.sim.fake_tv import BLACKLISTED, DENIED, NOT_FOUND, STILL_BOOTING, Faults
 
 from .conftest import fingerprint
 
@@ -93,7 +95,7 @@ async def test_every_registration_is_unsigned_even_after_a_refusal(tvs):
     tv = await tvs("c5-webos26", faults=Faults(reject_registration=BLACKLISTED))
     client = CompatClient(tv.host, "k" * 32)
     for _ in range(2):
-        with pytest.raises(PairingRefused):
+        with pytest.raises(RegistrationRefused):
             await client.connect()
         await client.disconnect()
     assert tv.events("register") == [("register", {"signed": False, "with_key": True})] * 2
@@ -211,6 +213,43 @@ async def test_the_tvs_own_reason_is_kept(tvs):
     tv = await tvs("c5-webos26", faults=Faults(reject_registration=BLACKLISTED))
     with pytest.raises(PairingRefused, match="blacklisted certificate detected"):
         await CompatClient(tv.host, None, pair_timeout=5).connect()
+
+
+async def test_a_refusal_with_a_stored_key_is_transient(tvs):
+    # ASSUMPTION W-REG-BOOTING: the library's own class for it, and not a pairing error
+    tv = await tvs("c7", faults=Faults(refuse_known_key=1))
+    tv.pair_with("k" * 32)
+    client = CompatClient(tv.host, "k" * 32)
+    with pytest.raises(WebOsTvRegistrationError) as exc:
+        await client.connect()
+    await client.disconnect()
+    assert str(exc.value) == STILL_BOOTING and not isinstance(exc.value, WebOsTvPairError)
+    assert describe(exc.value) == f"the TV refused the registration ({STILL_BOOTING}); it may still be starting"
+    assert not client.prompted and tv.events("prompt") == []
+    client = CompatClient(tv.host, "k" * 32)
+    await client.connect()
+    await client.disconnect()
+
+
+async def test_an_error_after_a_prompt_is_a_pairing_error_even_with_a_stored_key(tvs, monkeypatch):
+    tv = await tvs("g1")
+
+    async def prompt_then_error(ws, uid, payload):
+        await ws.send_json({"type": "response", "id": uid, "payload": {"pairingType": "PROMPT"}})
+        await ws.send_json({"type": "error", "id": uid, "error": STILL_BOOTING, "payload": {}})
+        return False
+
+    monkeypatch.setattr(tv, "_register", prompt_then_error)
+    with pytest.raises(WebOsTvPairError, match="400 prevent"):
+        await CompatClient(tv.host, "k" * 32).connect()
+
+
+def test_describe_quotes_only_the_tvs_part_of_a_refused_registration():
+    said = describe(RegistrationRefused("400 no\nway\x1b" + "x" * 200))
+    assert said.startswith("the TV refused the registration (400 nowayxx") and "x" * 80 not in said
+    assert said.isprintable()
+    # one the library worded itself is not ours to quote
+    assert "192.0.2.7" not in describe(WebOsTvRegistrationError("Failed to register with 192.0.2.7"))
 
 
 async def test_a_key_is_never_sent_to_another_device(tvs):

@@ -177,6 +177,21 @@ async def test_doctor_no_session_in_our_words(home, tvs):
     assert check.detail == "no session: the TV refused a request while connecting (500 Application error)"
 
 
+async def test_doctor_a_refused_registration_may_be_temporary(home, tvs):
+    # ASSUMPTION W-REG-BOOTING
+    tv = await tvs("c7", faults=Faults(refuse_known_key=1))
+    register(tv)
+    report = await doctor()
+    check = next(c for c in report.tvs[0].checks if c.layer == "session")
+    assert not check.ok and check.detail == (
+        "no session: the TV refused the registration (400 prevent registering your device with TV); "
+        "it may still be starting"
+    )
+    assert "temporary while the TV starts" in check.hint and "If the same refusal repeats, re-pair" in check.hint
+    assert f"pair --host {tv.host}" in check.hint and f"step {STEP['session']}" in check.hint
+    assert (await doctor()).ok
+
+
 async def test_doctor_not_paired(home, tvs):
     tv = await tvs("g1")
     register(tv)

@@ -75,6 +75,18 @@ ASSUMPTIONS: tuple[Assumption, ...] = (
         "without one. compat.py also accepts a PROMPT followed promptly by 'registered', in case a TV does that.",
     ),
     Assumption(
+        "W-REG-BOOTING",
+        "A TV that is still starting can answer a registration carrying a valid key with an error, before any "
+        "dialog ('400 prevent registering your device with TV'); a later attempt succeeds.",
+        "aiowebostv PR #798 (an OLED C8 on webOS 4.1, a few seconds into booting) and Home Assistant core issue "
+        "#193583; aiowebostv raises a transient WebOsTvRegistrationError for it since 1.1.1",
+        "low",
+        note="None of the three TVs here has been seen doing it. With a stored key the server retries any error "
+        "reply to register, and no dialog is involved. That includes webOS 26's blacklisted-certificate 403, not "
+        "expected for the unsigned manifest (W-SIGNED-403): get_status would show it, and doctor says to re-pair "
+        "if it repeats.",
+    ),
+    Assumption(
         "W-STALE-KEY",
         "A registration carrying a key the TV doesn't know is answered with pairingType PROMPT, and the TV "
         "shows the pairing dialog.",

@@ -42,6 +42,7 @@ from .compat import (
     CompatClient,
     KeyNotAccepted,
     PairingRefused,
+    RegistrationRefused,
     WrongCertificate,
     WrongDevice,
     describe,
@@ -157,6 +158,18 @@ async def _session(tv: TvSettings, timeout: float) -> Check:
     except PairingRefused as exc:
         await client.disconnect()
         return Check("session", False, f"the TV refused the registration: {exc}", _hint("session", "Re-pair"))
+    except RegistrationRefused as exc:  # before CONNECT_ERRORS, which has its base class
+        await client.disconnect()
+        return Check(
+            "session",
+            False,
+            f"no session: {describe(exc)}",
+            _hint(
+                "session",
+                "This may be temporary while the TV starts (ASSUMPTION W-REG-BOOTING): run doctor again in a minute. "
+                f"If the same refusal repeats, re-pair: `mcp-server-webos pair --host {tv.host} --name '{tv.name}'`",
+            ),
+        )
     except WrongCertificate as exc:
         await client.disconnect()
         return Check(

@@ -22,6 +22,9 @@ this class does about it:
     attempt, so the first KeyNotAccepted marks it needs_pairing and the
     supervisor stops trying until `pair` writes a new key to keys.json, which
     it notices (no restart needed).
+  - The TV refuses a registration that carries the stored key, as one that is
+    still starting can (ASSUMPTION W-REG-BOOTING). That is an ordinary failed
+    attempt: no dialog was shown, so it is retried like any other.
   - Another device answers at the TV's address (DHCP gave it away). The key
     is never sent to it (compat.WrongDevice); the supervisor looks for the TV
     by SSDP and recognizes it only by the deviceUUID `pair` saved
@@ -466,7 +469,10 @@ class TvClient:
                 return False
             except (TimeoutError, WebOsTvConnectionError) as exc:
                 # Includes a close before the hello (ASSUMPTION W-HELLO-1008): still starting, e.g. waking; the
-                # next attempt usually works
+                # next attempt usually works.
+                # Also compat.RegistrationRefused: an error for a registration with the stored key (ASSUMPTION
+                # W-REG-BOOTING). Retrying doesn't break the rule against looping the pairing dialog, because the
+                # TV refused before showing one. An error after a PROMPT is a WebOsTvPairError, above.
                 await self._discard(client)
                 if client.prompt_open:  # our own timeout ended it with the dialog up: that was KeyNotAccepted
                     self._key_refused()

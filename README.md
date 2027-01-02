@@ -323,6 +323,10 @@ Each TV has one long-lived WebSocket (the TV pushes changes over subscriptions) 
 - **Stale key:** if the TV no longer accepts the stored key (a reset, or a firmware update), it
   wants to show its pairing dialog. The server hangs up at once, marks the TV `needs_pairing` and
   stops trying until `pair` writes a new key. That's one dialog, not one every 10 s.
+- **Refused while starting:** a TV can refuse a good key in the first seconds of booting
+  (reported for a C8; W-REG-BOOTING). With a stored key, a refusal that comes before any dialog is
+  a failed attempt like any other: `webos_get_status` shows the TV's text, and the server tries
+  again. A refusal while pairing, or after the TV asked to pair, is not retried.
 - **Moved:** the key is only sent after the TV's hello shows the paired deviceUUID and, when `pair`
   saved a certificate (any TV paired over TLS), the connection shows that certificate. If another device
   has the address, the server looks for the TV by SSDP and adopts a new address only when both
@@ -426,6 +430,7 @@ Watch the server while you press Connect: `tail -n 0 -f /var/log/mcp-server-webo
 | Log: `Denied … Audience doesn't match` / `Invalid issuer` | `CF_ACCESS_AUD` is another app's tag, or the team domain is wrong | Copy both again from the app in step 1 |
 | Log: `Denied … not in MCP_ALLOWED_EMAILS` | You signed in to Access with another address | Make them match |
 | Log: `Denied … unknown caller: no email, and no common_name in MCP_ALLOWED_SERVICE_TOKENS` | An Access service token whose client ID isn't listed | Add it to `MCP_ALLOWED_SERVICE_TOKENS` |
+| `webos_get_status`: `the TV refused the registration (…); it may still be starting` | The TV answered the stored key with an error, as one that is still booting can | Wait: the server tries again. If the same text stays with the TV fully on, run `mcp-server-webos doctor`, then `pair` again |
 
 ### As a service on Alpine (Proxmox LXC)
 
@@ -540,6 +545,7 @@ says which step confirms each.
 | `W-SIGNED-403` | high | simulator-only |
 | `W-KEY-SURVIVES` | low | simulator-only |
 | `W-REGISTERED-DIRECT` | high | hardware-verified |
+| `W-REG-BOOTING` | low | simulator-only |
 | `W-STALE-KEY` | medium | simulator-only |
 | `W-PROMPT-DISMISS` | low | simulator-only |
 | `W-PAIR-WINDOW` | medium | simulator-only |

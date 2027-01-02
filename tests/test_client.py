@@ -15,7 +15,7 @@ from webos_mcp.compat import CompatClient
 from webos_mcp.config import DEFAULT_APPS, Settings, TvSettings, load_settings
 from webos_mcp.errors import Unreachable, WebOsError
 from webos_mcp.probe import any_hello
-from webos_mcp.sim.fake_tv import Faults
+from webos_mcp.sim.fake_tv import STILL_BOOTING, Faults
 
 from .conftest import KEY, fast, fingerprint, no_power_state, no_screen_off, register, wait_until
 
@@ -170,6 +170,50 @@ async def test_a_stale_key_never_loops_the_pairing_dialog(home, tvs, running):
     keystore.put(tv.profile.uuid, "f" * 32)
     await connected(c)
     assert not c.needs_pairing
+
+
+async def test_a_tv_that_refuses_its_key_while_starting_is_tried_again(home, tvs, running, caplog):
+    # ASSUMPTION W-REG-BOOTING
+    tv = await tvs("c7", faults=Faults(refuse_known_key=1000))
+    c = await running(register(tv))
+    await wait_until(lambda: len(tv.events("register")) >= 3)
+    assert not c.reachable and not c.needs_pairing
+    assert f"refused the registration ({STILL_BOOTING})" in c.snapshot()["error"]
+    with pytest.raises(Unreachable, match="400 prevent registering"):
+        await c.set_volume(5)
+    tv.faults.refuse_known_key = 0  # it has finished starting
+    await connected(c)
+    assert not c.needs_pairing and "needs pairing" not in caplog.text and tv.events("prompt") == []
+
+
+@pytest.mark.parametrize("then", ["error after a prompt", "prompt"])
+async def test_a_prompt_after_a_boot_refusal_still_ends_the_retries(home, tvs, running, monkeypatch, then):
+    # ASSUMPTION W-REG-BOOTING, W-STALE-KEY: only a refusal that came before any dialog is retried
+    tv = await tvs("g1", accept_after=60, faults=Faults(refuse_known_key=1))
+    name = register(tv)
+    answer = tv._register
+    asked = []
+
+    async def refuse_then_ask(ws, uid, payload):
+        asked.append(uid)
+        if len(asked) == 1:
+            return await answer(ws, uid, payload)
+        if then == "prompt":
+            tv.keys.clear()
+            return await answer(ws, uid, payload)
+        await ws.send_json({"type": "response", "id": uid, "payload": {"pairingType": "PROMPT"}})
+        await ws.send_json({"type": "error", "id": uid, "error": STILL_BOOTING, "payload": {}})
+        return False
+
+    monkeypatch.setattr(tv, "_register", refuse_then_ask)
+
+    async def nobody(timeout):
+        return []  # the SSDP search after a first failed attempt would take 3 s
+
+    c = await running(name, finder=nobody)
+    await wait_until(lambda: c.needs_pairing)
+    await asyncio.sleep(0.6)  # several poll intervals
+    assert len(asked) == 2
 
 
 @pytest.mark.parametrize("how", ["timeout", "cancelled"])
