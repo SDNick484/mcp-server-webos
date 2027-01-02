@@ -56,6 +56,8 @@ OFF = "Off"  # not a TV string: the TV is off the network entirely
 
 IME_KEYBOARD = "com.webos.service.ime/registerRemoteKeyboard"
 NOT_FOUND = "404 no such service or method"
+# aiowebostv PR #798: an OLED C8 (webOS 4.1) a few seconds into booting, to a valid key
+STILL_BOOTING = "400 prevent registering your device with TV"
 NOT_REGISTERED = "401 insufficient permissions (not registered)"
 DENIED = "401 insufficient permissions"
 BLACKLISTED = "403 Pairing rejected: blacklisted certificate detected"
@@ -77,6 +79,7 @@ class Faults:
     garble_next: bool = False  # send one frame that isn't JSON, once
     prompt_then_registered: bool = False  # a known key still gets PROMPT, then "registered" at once
     reject_registration: str | None = None  # answer every registration with this error, before any dialog
+    refuse_known_key: int = 0  # refuse this many registrations with a known key, then accept (W-REG-BOOTING)
     silent_3001: bool = False  # port 3001 accepts a connection and says nothing, not even TLS (W-WSS-ATTEMPT)
     close_before_hello: int = 0  # close this many connections with code 1008 at the hello (W-HELLO-1008)
 
@@ -419,6 +422,11 @@ class FakeTv:
             await ws.send_json({"type": "error", "id": uid, "error": BLACKLISTED, "payload": {}})
             return False
         if key and key in self.keys:
+            if self.faults.refuse_known_key > 0:
+                # As a TV that is still starting, before any dialog (ASSUMPTION W-REG-BOOTING)
+                self.faults.refuse_known_key -= 1
+                await ws.send_json({"type": "error", "id": uid, "error": STILL_BOOTING, "payload": {}})
+                return False
             if self.faults.prompt_then_registered:
                 await ws.send_json(
                     {"type": "response", "id": uid, "payload": {"pairingType": "PROMPT", "returnValue": True}}

@@ -32,6 +32,7 @@ you saw in `assumptions.py` (see "Recording results" at the end).
 | `webos_send_key` (allow-list), `webos_media_control` | verified against simulator only; on hardware so far: 2026-10-17, C5 in Netflix | 9 |
 | `webos_set_volume` / `webos_set_mute`: per-TV cap, refused when the receiver owns volume | verified against simulator only; on hardware so far: the refusal, on the C5; the cap not yet | 10 |
 | Stale key: one dialog, then needs_pairing; re-pair picked up live | verified against simulator only | 11 |
+| A refused registration with a stored key (TV still starting) is retried, not marked as needing pairing | verified against simulator only | 17 |
 | Rediscovery by deviceUUID after an address change | verified against simulator only | 11 |
 | A refused pointer socket costs only the keys (compat.py) | verified against simulator only | 4 |
 | `capture` and the contract tests | verified on hardware (2026-10-16/17, all three TVs captured; contract tests pass) | 1 |
@@ -451,6 +452,27 @@ time mcp-server-webos check --tv Bedroom              # three times; the C7
 | Stale key: fails fast, dialog gone, one dialog only (W-STALE-KEY, W-PROMPT-DISMISS) | | | |
 | Off, Wake-on-LAN, and reconnected (W-WOL, W-HELLO-1008) | | | |
 | webOS 26: no 403 (W-SIGNED-403) | n/a | n/a | |
+
+## 17. Cold start with the server running
+
+A TV a few seconds into booting can refuse a good key with `400 prevent registering your device with TV`
+(W-REG-BOOTING, reported for a C8; none of these three has been seen doing it). The server should show that
+text and try again, never `needs_pairing`.
+
+With the server running and its log open, do this for each TV, twice:
+
+1. Turn the TV off with its remote, wait a minute, and turn it on.
+2. The full case: unplug it at the wall (or switch off the power strip), wait a minute, plug it in, and turn it on.
+
+While it starts, call `webos_get_status` every few seconds, and search the log afterwards:
+`grep -i "refused the registration" /var/log/mcp-server-webos/server.log`. No pairing dialog should appear,
+and the TV should end up reachable without `pair`.
+
+| Check | Bedroom C7 | Family Room G1 | Office C5 |
+| --- | --- | --- | --- |
+| Off/on with its remote: a refusal seen? Its exact text (W-REG-BOOTING) | | | |
+| Cold start from the wall: a refusal seen? Its exact text | | | |
+| Reachable again without `pair`, and no dialog | | | |
 
 ## 19. Does the TV's volume reach the sound device
 

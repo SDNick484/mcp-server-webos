@@ -26,8 +26,11 @@ public switch:
        show it again. ``prompt_open`` says so to a caller whose own timeout or
        cancellation cut the attempt short;
      - `pair` passes ``pair_timeout`` and waits for someone to accept;
-     - a registration the TV refuses before any dialog is ``PairingRefused``,
-       with the TV's own error text;
+     - a registration the TV refuses before any dialog, when no key was sent
+       (`pair`), is ``PairingRefused``, with the TV's own error text. With a
+       stored key it is ``RegistrationRefused``, a failed attempt to be made
+       again: a TV that is still starting can refuse a good key (ASSUMPTION
+       W-REG-BOOTING), and no dialog has been shown;
      - before any key is sent, the TV's hello must carry the deviceUUID we
        paired with (``WrongDevice``), so a key never goes to another device
        that took over the address. Any device can repeat a deviceUUID, so when
@@ -82,6 +85,7 @@ from aiowebostv.exceptions import (
     WebOsTvCommandTimeoutError,
     WebOsTvConnectionError,
     WebOsTvPairError,
+    WebOsTvRegistrationError,
     WebOsTvResponseTypeError,
     WebOsTvServiceNotFoundError,
 )
@@ -93,7 +97,15 @@ NO_ANSWER = "no answer (off, asleep, or off the network)"
 
 
 class PairingRefused(WebOsTvPairError):
-    """The TV answered the registration with an error, before any dialog."""
+    """The TV answered a registration that had no key with an error, before any dialog."""
+
+
+class RegistrationRefused(WebOsTvRegistrationError):
+    """The TV answered a registration that had a stored key with an error, before any dialog. Transient.
+
+    A subclass of the library's error so describe() can tell ours, whose text is only what the TV said,
+    from one the library worded itself.
+    """
 
 
 class KeyNotAccepted(WebOsTvPairError):
@@ -196,7 +208,10 @@ class CompatClient(WebOsClient):
             response = await self._receive_handshake_msg(ws)
         kind = response["type"]
         if kind == "error":
-            raise PairingRefused(str(response.get("error") or "the TV refused the registration"))
+            said = str(response.get("error") or "no reason given")
+            if self.client_key:  # ASSUMPTION W-REG-BOOTING: try again later; nothing was shown on the TV
+                raise RegistrationRefused(said)
+            raise PairingRefused(said)
         if kind == "response" and response["payload"].get("pairingType") == "PROMPT":
             self.prompted = self.prompt_open = True
             response = await self._after_prompt(ws)
@@ -257,7 +272,10 @@ def describe(exc: BaseException) -> str:
 
     WebOsTvConnectionError's text has the TV's address and an aiohttp repr in it, so it is classified by
     its cause and never quoted. A command's error is the TV's answer, and our pairing errors are our own text.
+    RegistrationRefused is the exception among connection errors: we raise it, and its text is the TV's.
     """
+    if isinstance(exc, RegistrationRefused):
+        return f"the TV refused the registration ({_tv_said(str(exc))}); it may still be starting"
     if isinstance(exc, WebOsTvConnectionError):
         cause = exc.__cause__
         if cause is None:  # raised by the library itself while reading the handshake (ASSUMPTION W-HELLO-1008)
@@ -288,8 +306,12 @@ def _refused_while_connecting(cause: WebOsTvCommandError) -> str:
     response = cause.args[0] if cause.args else None
     if not isinstance(response, dict):
         return "the TV closed the connection, or refused a request, while connecting"
-    said = "".join(ch for ch in str(response.get("error") or "no reason given") if ch.isprintable())
-    return f"the TV refused a request while connecting ({said[:80]})"
+    return f"the TV refused a request while connecting ({_tv_said(str(response.get('error') or 'no reason given'))})"
+
+
+def _tv_said(text: str) -> str:
+    """The TV's own error text, as data: one line of printable characters, bounded."""
+    return "".join(ch for ch in text if ch.isprintable())[:80]
 
 
 # --- requests whose failure the caller has to tell apart ------------------------------------
