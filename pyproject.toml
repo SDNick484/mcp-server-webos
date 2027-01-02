@@ -28,7 +28,7 @@ dependencies = [
     # two of its private methods and uses a third, and upstream has changed the port
     # order and the registration manifest in patch releases before (1.0.1, 1.0.2), so a
     # new minor version has to pass tests/test_compat.py before this bound moves.
-    "aiowebostv>=2.0.3,<2.1",
+    "aiowebostv>=2.0.3,<2.2",
     "typing_extensions>=4.7",
     "pyjwt[crypto]>=2.15",   # verifying Cloudflare Access assertions (remote.py); cryptography also makes the simulator's cert
     "uvicorn>=0.31",         # the HTTP transport (remote.py)
